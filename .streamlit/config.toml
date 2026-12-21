@@ -1,0 +1,10 @@
+# ModalityMap local-only UI configuration (P060, T009; book section 10).
+# No usage statistics leave the machine, and the server binds the
+# loopback interface only.
+
+[browser]
+gatherUsageStats = false
+
+[server]
+address = "127.0.0.1"
+headless = true
