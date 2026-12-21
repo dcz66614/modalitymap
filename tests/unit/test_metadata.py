@@ -82,6 +82,18 @@ def audit(
     return audit_metadata(inputs, index, shared_field_map)
 
 
+def audit_both(
+    inputs: list[ModalityInput],
+    shared_field_map: dict[str, dict[str, str]],
+    fields: list[str] | None = None,
+) -> MetadataAudit:
+    """Production audit, asserted field-for-field equal to the oracle."""
+    index = build_identity_keys(inputs, make_config([i.name for i in inputs], fields))
+    produced = audit_metadata(inputs, index, shared_field_map)
+    assert produced == oracle.reference_metadata(inputs, index, shared_field_map)
+    return produced
+
+
 def field_of(result: MetadataAudit, logical_field: str) -> FieldAudit:
     found = result.by_field(logical_field)
     assert found is not None
@@ -280,6 +292,154 @@ def test_datetime64_column_vs_object_datetimes() -> None:
     result = field_of(audit(inputs, {"f": {"rna": "f", "atac": "f"}}), "f")
     assert result.value_conflict_count == 1  # d2: Jan 2 vs Jan 3
     assert result.missing_counts == {"rna": 0, "atac": 0}
+
+
+def test_oracle_datetime_cross_type_instant_matrix() -> None:
+    # FIX-02: the oracle compares datetime-family values by instant,
+    # like production. Plain == disagrees on datetime vs np.datetime64
+    # and on date vs datetime, so x2 and x5 conflicted pre-fix.
+    inputs = [
+        make_input(
+            "rna",
+            ["x1", "x2", "x3", "x4", "x5"],
+            {
+                "f": object_series(
+                    [
+                        pd.Timestamp("2024-03-01 12:00:00"),
+                        date(2024, 3, 2),
+                        pd.Timestamp("2024-03-03 01:02:03.123456"),
+                        pd.Timestamp("2024-03-04"),
+                        datetime(2024, 3, 5, 6, 0, 0),
+                    ]
+                )
+            },
+        ),
+        make_input(
+            "atac",
+            ["x1", "x2", "x3", "x4", "x5"],
+            {
+                "f": object_series(
+                    [
+                        np.datetime64("2024-03-01T12:00:00", "us"),
+                        datetime(2024, 3, 2, 0, 0, 0),
+                        np.datetime64("2024-03-03T01:02:03.123456", "us"),
+                        np.datetime64("2024-03-04T00:00:01", "s"),
+                        np.datetime64("2024-03-05T06:00:00.000", "ms"),
+                    ]
+                )
+            },
+        ),
+        make_input(
+            "protein",
+            ["x1", "x2", "x3", "x4", "x5"],
+            {
+                "f": object_series(
+                    [
+                        datetime(2024, 3, 1, 12, 0, 0),
+                        np.datetime64("2024-03-02", "D"),
+                        np.datetime64("2024-03-03T01:02:03.123456000", "ns"),
+                        date(2024, 3, 4),
+                        pd.Timestamp("2024-03-05 06:00:00"),
+                    ]
+                )
+            },
+        ),
+    ]
+    shared = {"f": {m: "f" for m in ("rna", "atac", "protein")}}
+    result = field_of(audit_both(inputs, shared), "f")
+    # x1/x3/x5: one instant in Timestamp/datetime/np.datetime64[us,ms,ns]
+    # spellings. x2: date == midnight datetime == datetime64[D].
+    # Only x4 differs (atac, in seconds, is one second later).
+    assert result.value_conflict_count == 1
+    assert result.missingness_difference_count == 0
+    assert result.conflict_examples[0].identity_key == (("str", "x4"),)
+    assert result.type_families_by_modality == {
+        m: (TypeFamily.DATETIME,) for m in ("rna", "atac", "protein")
+    }
+    assert has_family_drift(result) is False
+
+
+def test_oracle_datetime_different_instants_conflict() -> None:
+    inputs = [
+        make_input(
+            "rna",
+            ["y1", "y2", "y3"],
+            {
+                "f": object_series(
+                    [
+                        date(2024, 1, 3),
+                        pd.Timestamp("2024-01-04 00:00:00"),
+                        np.datetime64("2024-01-05", "D"),
+                    ]
+                )
+            },
+        ),
+        make_input(
+            "atac",
+            ["y1", "y2", "y3"],
+            {
+                "f": object_series(
+                    [
+                        datetime(2024, 1, 3, 0, 0, 1),
+                        np.datetime64("2024-01-04T00:00:00.000001", "us"),
+                        pd.Timestamp("2024-01-05"),
+                    ]
+                )
+            },
+        ),
+    ]
+    result = field_of(audit_both(inputs, {"f": {"rna": "f", "atac": "f"}}), "f")
+    # y1: midnight vs one second past; y2: one microsecond apart.
+    # y3: datetime64[D] == Timestamp at midnight agrees.
+    assert result.value_conflict_count == 2
+    assert result.missingness_difference_count == 0
+    assert [ex.identity_key for ex in result.conflict_examples] == [
+        (("str", "y1"),),
+        (("str", "y2"),),
+    ]
+
+
+def test_oracle_nat_counts_as_missingness_not_conflict() -> None:
+    inputs = [
+        make_input(
+            "rna",
+            ["n1", "n2", "n3", "n4"],
+            {
+                "f": object_series(
+                    [
+                        pd.NaT,
+                        np.datetime64("NaT", "us"),
+                        pd.NaT,
+                        pd.Timestamp("2024-02-04"),
+                    ]
+                )
+            },
+        ),
+        make_input(
+            "atac",
+            ["n1", "n2", "n3", "n4"],
+            {
+                "f": object_series(
+                    [
+                        pd.Timestamp("2024-02-01"),
+                        datetime(2024, 2, 2),
+                        np.datetime64("NaT", "ns"),
+                        np.datetime64("2024-02-04", "D"),
+                    ]
+                )
+            },
+        ),
+    ]
+    result = field_of(audit_both(inputs, {"f": {"rna": "f", "atac": "f"}}), "f")
+    # n1/n2: NaT vs instant is a missingness difference, never a value
+    # conflict. n3: NaT vs NaT agrees. n4: same instant agrees.
+    assert result.value_conflict_count == 0
+    assert result.missingness_difference_count == 2
+    assert result.missing_counts == {"rna": 3, "atac": 1}
+    assert result.type_families_by_modality == {
+        "rna": (TypeFamily.DATETIME,),
+        "atac": (TypeFamily.DATETIME,),
+    }
 
 
 def test_mixed_family_and_declaration_order() -> None:

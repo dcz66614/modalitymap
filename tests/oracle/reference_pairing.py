@@ -20,7 +20,11 @@ Rules implemented (book sections 5.1-5.8):
   the valid sets; row accounting classifies every raw row.
 * Metadata comparison (section 5.8): null vs null is no conflict;
   null vs non-null is a missingness difference; numeric 1 == 1.0;
-  string "1" != numeric 1; bool != int.
+  string "1" != numeric 1; bool != int; datetime-family values
+  (``datetime`` / ``date`` / pandas ``Timestamp`` / ``np.datetime64``)
+  compare by instant, so different spellings of one instant agree
+  (a ``date`` is midnight of that day; ``np.datetime64`` units are
+  immaterial) while NaT stays a metadata null.
 """
 
 from __future__ import annotations
@@ -163,10 +167,65 @@ def _families_of(values: Sequence[object], *, categorical: bool) -> tuple[TypeFa
     return tuple(sorted(families, key=lambda fam: _FAMILY_RANK[fam]))
 
 
+_EPOCH_ORDINAL = date(1970, 1, 1).toordinal()
+_MICROS_PER_DAY = 86_400_000_000
+
+
+def _datetime_micros(value: datetime) -> int:
+    """Microseconds since the epoch for a datetime (UTC if tz-aware)."""
+    days = value.date().toordinal() - _EPOCH_ORDINAL
+    micros = (
+        ((days * 24 + value.hour) * 60 + value.minute) * 60 + value.second
+    ) * 1_000_000 + value.microsecond
+    offset = value.utcoffset()
+    if offset is not None:
+        micros -= (
+            offset.days * _MICROS_PER_DAY
+            + offset.seconds * 1_000_000
+            + offset.microseconds
+        )
+    return micros
+
+
+def _instant_key(value: object) -> tuple[str, int] | tuple[str, str]:
+    """Canonical instant key for a non-null datetime-family value.
+
+    The primary key is nanoseconds since the epoch: pandas
+    ``Timestamp.value`` is UTC-based for tz-aware values and reads
+    naive values on the same epoch scale, so ``Timestamp``,
+    ``datetime``, ``date`` (midnight of that day) and
+    ``np.datetime64`` spellings of one instant -- in any
+    ``np.datetime64`` unit -- share a key. Instants outside the
+    nanosecond ``Timestamp`` range fall back to a microsecond key
+    under a distinct tag, which cannot collide with an in-range
+    instant; a value that converts neither way keys by its text.
+    """
+    if _is_null(value):
+        return ("instant-raw", repr(value))
+    try:
+        return ("instant-ns", int(pd.Timestamp(value).value))  # type: ignore[arg-type]
+    except (ValueError, OverflowError, TypeError):
+        pass
+    try:
+        if isinstance(value, np.datetime64):
+            micros = int(value.astype("datetime64[us]").astype(np.int64))
+        elif isinstance(value, datetime):
+            micros = _datetime_micros(value)
+        elif isinstance(value, date):
+            micros = (value.toordinal() - _EPOCH_ORDINAL) * _MICROS_PER_DAY
+        else:
+            raise TypeError(f"not a datetime-family value: {type(value).__name__}")
+    except (ValueError, OverflowError, TypeError):
+        return ("instant-raw", str(value))
+    return ("instant-us", micros)
+
+
 def _metadata_values_equal(left: object, right: object) -> bool:
     """Section 5.8 equality for two non-null metadata values."""
     left_family = _value_family(left)
     right_family = _value_family(right)
+    if left_family is TypeFamily.DATETIME and right_family is TypeFamily.DATETIME:
+        return _instant_key(left) == _instant_key(right)
     numeric = (TypeFamily.INTEGER, TypeFamily.NUMERIC)
     if left_family in numeric and right_family in numeric:
         return float(left) == float(right)  # type: ignore[arg-type]
