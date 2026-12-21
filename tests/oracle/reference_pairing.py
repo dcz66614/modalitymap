@@ -94,6 +94,11 @@ def _is_null(value: object) -> bool:
         return True
     if isinstance(value, (float, np.floating)) and bool(np.isnan(value)):
         return True
+    # np.datetime64("NaT") is a scalar distinct from pd.NaT; the frozen
+    # contract counts every NaT as a missing component / metadata null
+    # (book sections 5.1 and 5.8), so it must never encode as a key.
+    if isinstance(value, np.datetime64) and bool(np.isnat(value)):
+        return True
     return False
 
 

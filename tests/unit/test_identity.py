@@ -436,6 +436,158 @@ def test_every_row_accounted_exactly_once() -> None:
 
 
 # ---------------------------------------------------------------------------
+# FIX-P060-01: np.datetime64("NaT") is a missing component / metadata null
+# ---------------------------------------------------------------------------
+
+
+def test_numpy_datetime64_nat_is_missing_identity_component() -> None:
+    # obs_names values reach the encoders as the exact np.datetime64
+    # scalars given here (no pandas dtype coercion to pd.NaT).
+    inputs = [
+        make_input(
+            "rna",
+            [
+                np.datetime64("NaT"),
+                np.datetime64("2024-01-01"),
+                np.datetime64("2024-01-02"),
+            ],
+        ),
+        make_input(
+            "atac",
+            [np.datetime64("2024-01-01"), np.datetime64("NaT")],
+        ),
+    ]
+    config = make_config(["rna", "atac"], ["obs_names"])
+    index = build_identity_keys(inputs, config)
+    expected = oracle.reference_identity_index(inputs, config)
+
+    assert index == expected  # full IdentityIndex equality
+    assert index.missing_rows == {"rna": (0,), "atac": (1,)}
+    assert index.valid_keys["rna"] == {
+        (("datetime", "2024-01-01"),),
+        (("datetime", "2024-01-02"),),
+    }
+    assert index.valid_keys["atac"] == {(("datetime", "2024-01-01"),)}
+    for modality in ("rna", "atac"):
+        assert (("datetime", "NaT"),) not in index.valid_keys[modality]
+        assert (("datetime", "NaT"),) not in index.duplicate_groups[modality]
+    nat_records = [
+        r for r in index.row_records if r.status is RowStatus.MISSING_IDENTITY
+    ]
+    assert [(r.modality, r.row_index) for r in nat_records] == [
+        ("rna", 0),
+        ("atac", 1),
+    ]
+    assert all(
+        r.key is None and r.reason is ReasonCode.MISSING_COMPONENT
+        for r in nat_records
+    )
+
+
+def test_numpy_datetime64_nat_in_obs_column_is_missing() -> None:
+    # dtype=object keeps the np.datetime64 scalars intact; a plain
+    # all-datetime64 list would be coerced to datetime64[ns] / pd.NaT
+    # and would not exercise the np.datetime64 NaT path.
+    inputs = [
+        make_input(
+            "rna",
+            ["a", "b", "c"],
+            {
+                "cell_id": pd.Series(
+                    [
+                        np.datetime64("NaT"),
+                        np.datetime64("2024-01-01"),
+                        np.datetime64("NaT"),
+                    ],
+                    dtype=object,
+                )
+            },
+        ),
+        make_input(
+            "atac",
+            ["a"],
+            {
+                "cell_id": pd.Series(
+                    [np.datetime64("2024-01-01")], dtype=object
+                )
+            },
+        ),
+    ]
+    config = make_config(
+        ["rna", "atac"], ["cell_id"], source=IdentitySource.OBS_COLUMNS
+    )
+    index = build_identity_keys(inputs, config)
+    expected = oracle.reference_identity_index(inputs, config)
+
+    assert index == expected
+    # Repeated NaT rows are missing, never a duplicate ("NaT") group.
+    assert index.missing_rows == {"rna": (0, 2), "atac": ()}
+    assert index.duplicate_groups == {"rna": {}, "atac": {}}
+    assert index.valid_keys["rna"] == {(("datetime", "2024-01-01"),)}
+    assert index.valid_keys["atac"] == {(("datetime", "2024-01-01"),)}
+
+
+def test_metadata_numpy_nat_is_missingness_difference_not_conflict() -> None:
+    # Book section 5.8 via the oracle (the production metadata auditor
+    # is T006): null vs non-null is a missingness difference, null vs
+    # null is nothing, and only real-vs-real disagreement conflicts.
+    inputs = [
+        make_input(
+            "rna",
+            ["c1", "c2", "c3", "c4"],
+            {
+                "assay_date": pd.Series(
+                    [
+                        np.datetime64("NaT"),
+                        np.datetime64("2024-01-02"),
+                        np.datetime64("NaT"),
+                        np.datetime64("2024-01-03"),
+                    ],
+                    dtype=object,
+                )
+            },
+        ),
+        make_input(
+            "atac",
+            ["c1", "c2", "c3", "c4"],
+            {
+                "assay_date": pd.Series(
+                    [
+                        np.datetime64("2024-01-01"),
+                        np.datetime64("2024-01-02"),
+                        np.datetime64("NaT"),
+                        np.datetime64("2024-01-04"),
+                    ],
+                    dtype=object,
+                )
+            },
+        ),
+    ]
+    config = make_config(["rna", "atac"], ["obs_names"])
+    index = oracle.reference_identity_index(inputs, config)
+    assert build_identity_keys(inputs, config) == index
+    audit = oracle.reference_metadata(
+        inputs, index, {"assay_date": {"rna": "assay_date", "atac": "assay_date"}}
+    )
+    field = audit.by_field("assay_date")
+    assert field is not None
+
+    # c1: NaT vs real timestamp -> one missingness difference.
+    # c3: NaT vs NaT -> null vs null, neither difference nor conflict.
+    # c2: equal timestamps -> nothing. c4: real vs real -> conflict.
+    assert field.missingness_difference_count == 1
+    assert field.value_conflict_count == 1
+    assert len(field.conflict_examples) == 1
+    assert field.conflict_examples[0].identity_key == (("str", "c4"),)
+    assert field.missing_counts == {"rna": 2, "atac": 1}
+    assert field.missing_fractions == {"rna": 0.5, "atac": 0.25}
+    assert field.type_families_by_modality == {
+        "rna": (TypeFamily.DATETIME,),
+        "atac": (TypeFamily.DATETIME,),
+    }
+
+
+# ---------------------------------------------------------------------------
 # Errors
 # ---------------------------------------------------------------------------
 

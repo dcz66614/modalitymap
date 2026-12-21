@@ -51,10 +51,9 @@ def _load_oracle() -> ModuleType:
 oracle = _load_oracle()
 
 # Hostile component pool: every strictly-typed trap from the contract.
-# np.datetime64("NaT") is deliberately excluded: the frozen contract
-# makes NaT a missing component (production treats it as missing),
-# while the oracle encodes it as ("datetime", "NaT") -- an oracle-side
-# deviation reported to the coordinator, not mirrored in production.
+# np.datetime64("NaT") is included: the frozen contract makes every
+# NaT a missing component, and since FIX-P060-01 the oracle treats it
+# as missing exactly like production, so parity covers it here.
 _COMPONENTS: list[object] = [
     "A",
     "B",
@@ -85,6 +84,7 @@ _COMPONENTS: list[object] = [
     datetime(2024, 1, 2, 3, 4, 5),
     np.datetime64("2024-01-01"),
     np.datetime64("2024-01-02T03:04:05"),
+    np.datetime64("NaT"),
 ]
 
 _FIELD_SETS: list[tuple[IdentitySource, list[str]]] = [
