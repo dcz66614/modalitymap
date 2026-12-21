@@ -75,22 +75,45 @@ def book_example_completed() -> dict:
             "modality_only": 1,
             "duplicate_ambiguous_keys": 0,
             "missing_identity_rows": 0,
+            # ADR-001: mosaic expectation, so nothing is orphan-expected.
+            "orphan_expected": 0,
         },
         "pairwise_overlap": {
             "rna|atac": 2,
             "rna|protein": 3,
             "atac|protein": 1,
         },
+        # ADR-001 directional coverage from section 7.2 valid counts
+        # (rna 4, atac 3, protein 3) and complete coverage (1 each).
+        "pairwise_coverage": {
+            "rna->atac": 0.5,
+            "atac->rna": 2 / 3,
+            "rna->protein": 0.75,
+            "protein->rna": 1.0,
+            "atac->protein": 1 / 3,
+            "protein->atac": 1 / 3,
+        },
+        "complete_coverage": {"rna": 0.25, "atac": 1 / 3, "protein": 1 / 3},
         "membership_patterns": [
             {
                 "modalities": ["rna", "atac", "protein"],
                 "count": 1,
                 "classification": "complete",
+                "orphan_expected": False,
             },
-            {"modalities": ["rna", "atac"], "count": 1, "classification": "partial_paired"},
-            {"modalities": ["rna", "protein"], "count": 2, "classification": "partial_paired"},
-            {"modalities": ["atac"], "count": 1, "classification": "modality_only"},
+            {"modalities": ["rna", "atac"], "count": 1,
+             "classification": "partial_paired", "orphan_expected": False},
+            {"modalities": ["rna", "protein"], "count": 2,
+             "classification": "partial_paired", "orphan_expected": False},
+            {"modalities": ["atac"], "count": 1,
+             "classification": "modality_only", "orphan_expected": False},
         ],
+        # ADR-001 aggregates: section 7.2 has no identity anomalies.
+        "identity_diagnostics": {
+            "type_family_mismatches": [],
+            "duplicate_ambiguous": {"keys": 0, "rows": 0},
+            "missing_identity": {"rows": 0},
+        },
         "batch_coverage": [],
         "metadata_audit": [],
         "retention_preview": {
@@ -385,6 +408,7 @@ def test_schema_counts_cover_book_example_fields(schema: dict) -> None:
         "modality_only",
         "duplicate_ambiguous_keys",
         "missing_identity_rows",
+        "orphan_expected",  # ADR-001
     }
     example = copy.deepcopy(book_example_completed())
     assert set(example["counts"]) == counts_required
