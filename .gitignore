@@ -1,0 +1,48 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+.eggs/
+build/
+dist/
+*.whl
+
+# Virtual environments and tool caches
+.venv/
+venv/
+ENV/
+.mypy_cache/
+.pytest_cache/
+.ruff_cache/
+.hypothesis/
+.tox/
+.nox/
+.coverage
+htmlcov/
+
+# uv / packaging
+# uv.lock is tracked on purpose (reproducibility); do not ignore it.
+
+# Streamlit
+.streamlit/secrets.toml
+.streamlit/
+
+# Local outputs and reports (regenerable)
+outputs/
+reports/
+release/
+*.h5ad
+*.h5mu
+
+# OS / editor
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
+*.swp
+*~
+
+# Temp
+*.tmp
+tmp/
