@@ -6,6 +6,7 @@ import copy
 import dataclasses
 import json
 import math
+from datetime import date, datetime
 from pathlib import Path
 from typing import Any
 
@@ -684,5 +685,38 @@ def test_no_valid_identities_diagnostic_absent_when_all_valid() -> None:
     report, _ = pipeline(preset_mm_a())
     assert not any(
         "MM_DIAGNOSTIC_NO_VALID_IDENTITIES" in line
+        for line in report["diagnostics"]
+    )
+
+
+def test_subtype_mismatch_diagnostic_in_report() -> None:
+    # R1 P3-05(b): date vs datetime shares the DATETIME family; the
+    # report must still name the subtype disagreement (schema shape
+    # unchanged: families stay within the frozen enum).
+    inputs = [
+        ModalityInput(
+            name="rna",
+            source_path="synthetic://rna",
+            obs_names=[date(2024, 1, 1)],
+            obs=pd.DataFrame(index=[0]),
+        ),
+        ModalityInput(
+            name="atac",
+            source_path="synthetic://atac",
+            obs_names=[datetime(2024, 1, 1)],
+            obs=pd.DataFrame(index=[0]),
+        ),
+    ]
+    report = custom_report(inputs)
+    validate_report(report)
+    mismatches = report["identity_diagnostics"]["type_family_mismatches"]
+    assert mismatches == [
+        {
+            "field": "obs_names",
+            "families_by_modality": {"rna": ["datetime"], "atac": ["datetime"]},
+        }
+    ]
+    assert any(
+        "subtypes" in line and "date" in line and "datetime" in line
         for line in report["diagnostics"]
     )

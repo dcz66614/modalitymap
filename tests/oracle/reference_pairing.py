@@ -364,6 +364,8 @@ def reference_identity_index(
     missing_rows: dict[str, tuple[int, ...]] = {}
     row_records: list[RowRecord] = []
     families_at_position: dict[int, dict[str, set[TypeFamily]]] = {}
+    # R1 P3-05 lockstep: finer token subtypes per position/modality.
+    subtypes_at_position: dict[int, dict[str, set[str]]] = {}
 
     for table in tables:
         modality = table.name
@@ -379,12 +381,18 @@ def reference_identity_index(
                 raw_value = _field_value(table, field_name, row_index)
                 encoded = _encode_component(raw_value, identity_config.normalization)
                 if encoded is None:
+                    # Record families at every position, even after a
+                    # missing component (R1 P3-05).
                     missing = True
-                    break
+                    continue
                 components.append(encoded)
                 families_at_position.setdefault(position, {}).setdefault(modality, set()).add(
                     _value_family(raw_value)
                 )
+                if encoded[0] in ("date", "datetime", "bytes", "str"):
+                    subtypes_at_position.setdefault(position, {}).setdefault(
+                        modality, set()
+                    ).add(str(encoded[0]))
             row_keys.append(None if missing else tuple(components))
 
         counts = Counter(key for key in row_keys if key is not None)
@@ -435,7 +443,23 @@ def reference_identity_index(
     for position in sorted(families_at_position):
         per_modality = families_at_position[position]
         distinct = {frozenset(fams) for fams in per_modality.values()}
-        if len(distinct) > 1 or any(len(fams) > 1 for fams in per_modality.values()):
+        family_mismatch = len(distinct) > 1 or any(
+            len(fams) > 1 for fams in per_modality.values()
+        )
+        # Subtype disagreement within one family (date vs datetime,
+        # bytes vs str) also never pairs (R1 P3-05).
+        subtype_sets = {
+            m: frozenset(subtypes_at_position.get(position, {}).get(m, set()))
+            for m in modalities
+        }
+        seen_subtypes: set[str] = set()
+        for subtype_set in subtype_sets.values():
+            seen_subtypes |= subtype_set
+        subtype_mismatch = len(set(subtype_sets.values())) > 1 and (
+            {"date", "datetime"} <= seen_subtypes
+            or {"bytes", "str"} <= seen_subtypes
+        )
+        if family_mismatch or subtype_mismatch:
             mismatches.append(
                 TypeFamilyMismatch(
                     field_position=position,
@@ -453,6 +477,15 @@ def reference_identity_index(
                         )
                         for m in modalities
                     },
+                    subtypes_by_modality=(
+                        {
+                            m: tuple(sorted(subtype_sets[m]))
+                            for m in modalities
+                            if subtype_sets[m]
+                        }
+                        if subtype_mismatch
+                        else {}
+                    ),
                 )
             )
 

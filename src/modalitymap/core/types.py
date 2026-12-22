@@ -314,11 +314,20 @@ class RowRecord:
 
 @dataclass(frozen=True)
 class TypeFamilyMismatch:
-    """One identity field position whose type families differ by modality."""
+    """One identity field position whose type families differ by modality.
+
+    ``subtypes_by_modality`` (R1 P3-05) records the finer token
+    subtypes (``date``/``datetime``/``bytes``/``str``) when modalities
+    disagree within one reporting family -- e.g. calendar dates in one
+    modality and datetimes in another, which share the DATETIME
+    family but never pair. Empty when the family-level mismatch
+    already says everything.
+    """
 
     field_position: int
     field_names_by_modality: dict[str, str]
     families_by_modality: dict[str, tuple[TypeFamily, ...]]
+    subtypes_by_modality: dict[str, tuple[str, ...]] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)

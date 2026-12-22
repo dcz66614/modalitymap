@@ -150,11 +150,26 @@ def _diagnostics(
             for modality, families in mismatch.families_by_modality.items()
             if families
         )
-        lines.append(
-            f"Identity field '{field_label}' shows different type families "
-            f"across modalities ({per_modality}); values were not coerced, "
-            "so differently-typed components never pair."
-        )
+        if mismatch.subtypes_by_modality:
+            # R1 P3-05: date-vs-datetime / bytes-vs-str disagreement
+            # inside one reporting family; name the subtypes, since
+            # the family labels alone would look identical.
+            subtypes = "; ".join(
+                f"{modality}: {', '.join(names)}"
+                for modality, names in mismatch.subtypes_by_modality.items()
+            )
+            lines.append(
+                f"Identity field '{field_label}' shows different identity "
+                f"subtypes across modalities ({subtypes}; type families: "
+                f"{per_modality}); values were not coerced, so "
+                "differently-typed components never pair."
+            )
+        else:
+            lines.append(
+                f"Identity field '{field_label}' shows different type families "
+                f"across modalities ({per_modality}); values were not coerced, "
+                "so differently-typed components never pair."
+            )
     for first, second in pairing.disconnected_pairs:
         lines.append(
             f"Modalities '{first}' and '{second}' share no valid identity "

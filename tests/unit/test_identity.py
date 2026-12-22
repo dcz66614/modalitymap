@@ -818,3 +818,63 @@ def test_timedelta_ns_helpers_agree_across_modules() -> None:
     # Distinct magnitudes stay distinct (no truncation/wraparound).
     tokens = {identity_ns(value) for value in values}
     assert len(tokens) == len(values)
+
+
+def test_families_recorded_after_missing_component() -> None:
+    # R1 P3-05(a): a missing first component must not hide the type
+    # family observed at later positions of the same row.
+    inputs = [
+        make_input("rna", ["A", "B"], {"sample_id": [None, "s1"]}),
+        make_input("atac", [1, 2], {"sample_id": ["s1", "s1"]}),
+    ]
+    config = make_config(["rna", "atac"], ["sample_id", "obs_names"])
+    index = build_identity_keys(inputs, config)
+    assert index == oracle.reference_identity_index(inputs, config)
+    positions = {m.field_position for m in index.type_family_mismatches}
+    # Position 1 (str vs int) is seen even though rna row 0 is missing
+    # at position 0; position 0 itself agrees (str in both).
+    assert positions == {1}
+
+
+def test_date_vs_datetime_subtype_mismatch_diagnostic() -> None:
+    # R1 P3-05(b): same DATETIME family, different subtypes.
+    inputs = [
+        make_input("rna", [date(2024, 1, 1)]),
+        make_input("atac", [datetime(2024, 1, 1)]),
+    ]
+    config = make_config(["rna", "atac"], ["obs_names"])
+    index = build_identity_keys(inputs, config)
+    assert index == oracle.reference_identity_index(inputs, config)
+    assert index.valid_keys["rna"].isdisjoint(index.valid_keys["atac"])
+    assert len(index.type_family_mismatches) == 1
+    mismatch = index.type_family_mismatches[0]
+    assert mismatch.families_by_modality["rna"] == (TypeFamily.DATETIME,)
+    assert mismatch.families_by_modality["atac"] == (TypeFamily.DATETIME,)
+    assert mismatch.subtypes_by_modality == {
+        "rna": ("date",),
+        "atac": ("datetime",),
+    }
+
+
+def test_bytes_vs_str_subtype_mismatch_diagnostic() -> None:
+    # R1 P3-05(b): same STRING family, different subtypes.
+    inputs = [make_input("rna", [b"A"]), make_input("atac", ["A"])]
+    config = make_config(["rna", "atac"], ["obs_names"])
+    index = build_identity_keys(inputs, config)
+    assert index == oracle.reference_identity_index(inputs, config)
+    assert len(index.type_family_mismatches) == 1
+    assert index.type_family_mismatches[0].subtypes_by_modality == {
+        "rna": ("bytes",),
+        "atac": ("str",),
+    }
+
+
+def test_identical_subtype_mix_is_not_a_mismatch() -> None:
+    # Both modalities use date and datetime identically: keys pair,
+    # no diagnostic noise.
+    values = [date(2024, 1, 1), datetime(2024, 1, 2)]
+    inputs = [make_input("rna", list(values)), make_input("atac", list(values))]
+    config = make_config(["rna", "atac"], ["obs_names"])
+    index = build_identity_keys(inputs, config)
+    assert index == oracle.reference_identity_index(inputs, config)
+    assert index.type_family_mismatches == ()
