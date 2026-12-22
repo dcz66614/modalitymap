@@ -17,6 +17,16 @@ detected under the declared rules, not that the pairing is
 biologically correct; yellow needs review; red is an anomaly under
 the declared expectation. There is no single health score -- every
 status shows its count and rule.
+
+Markdown safety (book section 10, local-only): modality, field, and
+strata names come from the input file and are untrusted. Every
+interpolated name/value that reaches a markdown-rendering sink
+(``st.markdown``, ``st.caption``, metric labels/help, ``st.error``,
+download-button labels) goes through :func:`escape_markdown` at
+render time, so a crafted name cannot become a link, image, or HTML
+that fires an outbound request when the page opens. Report dict
+content itself is never altered. Table cells go through
+``st.dataframe``, which renders plain text, not markdown.
 """
 
 from __future__ import annotations
@@ -29,6 +39,7 @@ import streamlit as st
 __all__ = [
     "MAX_TABLE_ROWS",
     "anomaly_tables",
+    "escape_markdown",
     "batch_coverage_table",
     "limitations_block",
     "membership_patterns_table",
@@ -42,6 +53,30 @@ Report = dict[str, Any]
 
 #: Default preview cap per table (book section 4.2, view D).
 MAX_TABLE_ROWS = 100
+
+#: ASCII punctuation: a backslash before any of these renders as the
+#: literal character in CommonMark/GitHub-flavored Markdown, so
+#: escaping the full set neutralizes links, images, emphasis, code
+#: spans, tables, HTML, autolinks, and Streamlit color directives.
+_MARKDOWN_PUNCTUATION = frozenset("!\"#$%&'()*+,-./:;<=>?@[\\]^_`{|}~")
+
+
+def escape_markdown(value: object) -> str:
+    """Escape untrusted text for inert rendering in a markdown sink.
+
+    Every ASCII punctuation character is backslash-escaped and line
+    breaks collapse to a space, so the value can only ever render as
+    literal text: no link/image syntax, no raw HTML, no emphasis or
+    code span, no table cell break, and no new block (heading, list,
+    fence) can start inside it. Apply to every interpolated
+    name/value; fixed UI wording keeps its intended formatting.
+    """
+    text = str(value)
+    for break_char in ("\r\n", "\r", "\n", "\u2028", "\u2029"):
+        text = text.replace(break_char, " ")
+    return "".join(
+        f"\\{char}" if char in _MARKDOWN_PUNCTUATION else char for char in text
+    )
 
 
 def _fraction_text(value: Any) -> str:
@@ -94,26 +129,31 @@ def overview_metrics(
     valid = _valid_counts(report)
 
     st.subheader("Overview")
+    scope_fields = ", ".join(
+        escape_markdown(field) for field in report["identity"]["scope_fields"]
+    )
     st.caption(
-        f"Run {report['run_id']} | expectation: {report['expectation']} | "
-        f"identity source: {report['identity']['source']} | "
-        f"scope fields: {', '.join(report['identity']['scope_fields']) or '(none)'} | "
-        f"normalization: {report['identity']['normalization']}"
+        f"Run {escape_markdown(report['run_id'])} | "
+        f"expectation: {escape_markdown(report['expectation'])} | "
+        f"identity source: {escape_markdown(report['identity']['source'])} | "
+        f"scope fields: {scope_fields or '(none)'} | "
+        f"normalization: {escape_markdown(report['identity']['normalization'])}"
     )
 
     modality_columns = st.columns(len(modalities))
     for column, modality in zip(modality_columns, modalities, strict=True):
         if raw_counts is not None:
             column.metric(
-                f"Raw observations · {modality}",
+                f"Raw observations · {escape_markdown(modality)}",
                 int(raw_counts[modality]),
-                help=f"Valid unique identities in {modality}: {valid[modality]}. "
+                help="Valid unique identities in "
+                f"{escape_markdown(modality)}: {valid[modality]}. "
                 "Duplicate-ambiguous and missing-identity rows are excluded "
                 "from the valid set (fail-closed).",
             )
         else:
             column.metric(
-                f"Valid identities · {modality}",
+                f"Valid identities · {escape_markdown(modality)}",
                 valid[modality],
                 help="Unique identities that entered pairing for this modality.",
             )
@@ -392,8 +432,10 @@ def anomaly_tables(report: Report, *, include_row_ids: bool = False) -> None:
         )
         _show_table(example_rows)
 
+    # Diagnostic lines embed modality/field names verbatim; escape
+    # the whole line so no name can become markdown (P1-01).
     for line in report.get("diagnostics", []):
-        st.markdown(f"- {line}")
+        st.markdown(f"- {escape_markdown(line)}")
 
 
 def retention_preview_table(report: Report) -> None:
@@ -451,5 +493,7 @@ def limitations_block(report: Report | None = None) -> None:
         "report contains no raw cell IDs."
     )
     if report is not None:
+        # Limitation notes embed field names; escape each whole note
+        # (the fixed block above keeps its intended formatting).
         for note in report["limitations"]:
-            st.markdown(f"- {note}")
+            st.markdown(f"- {escape_markdown(note)}")

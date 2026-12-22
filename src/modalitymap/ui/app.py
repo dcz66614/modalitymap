@@ -3,7 +3,13 @@
 Run locally with::
 
     uv run streamlit run src/modalitymap/ui/app.py \
-        --server.address 127.0.0.1 --server.headless true
+        --server.address 127.0.0.1 --server.headless true \
+        --browser.gatherUsageStats false
+
+The flags bind the server to loopback and turn usage stats off.
+``.streamlit/config.toml`` sets the same values but Streamlit only
+picks it up when launched from the repository root, so the flags
+above are the cwd-independent form; do not drop them.
 
 The page is a thin shell over the core API: on **Run** it loads inputs
 (demo preset tables in memory, or local ``.h5mu`` / ``.h5ad`` paths
@@ -431,7 +437,7 @@ def _render_report(report: dict[str, Any]) -> None:
     columns = st.columns(max(1, len(export_files)))
     for column, (name, data) in zip(columns, export_files.items(), strict=False):
         column.download_button(
-            f"Download {name}",
+            f"Download {components.escape_markdown(name)}",
             data=data,
             file_name=name,
             mime=_MIME_TYPES.get(Path(name).suffix, "application/octet-stream"),
@@ -467,7 +473,10 @@ def main() -> None:
                 "mm_run_fingerprint",
             ):
                 st.session_state.pop(key, None)
-            st.error(f"[{error.code}] {error.message}")
+            # Error messages can embed untrusted names/paths; st.error
+            # renders markdown, so escape the message (P1-01). The
+            # code is an internal stable constant, shown verbatim.
+            st.error(f"[{error.code}] {components.escape_markdown(error.message)}")
 
     report = st.session_state.get("mm_report")
     if report is None:

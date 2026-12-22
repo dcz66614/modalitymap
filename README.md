@@ -77,6 +77,21 @@ Each `inspect`/`demo` run writes `report.json`,
 complete/partial/modality-only, orphan-expected, duplicate keys,
 missing rows, metadata conflicts, and the report path).
 
+## Local UI
+
+Launch the single-page Streamlit UI (demo presets, or local
+`.h5mu`/`.h5ad` paths opened backed read-only) with:
+
+```bash
+uv run streamlit run src/modalitymap/ui/app.py --server.address 127.0.0.1 --server.headless true --browser.gatherUsageStats false
+```
+
+The flags bind the server to loopback only and turn Streamlit usage
+stats off. The repository's `.streamlit/config.toml` sets the same
+values, but Streamlit only picks that file up when launched from the
+repository root; the flags make the command safe from any working
+directory, so keep them.
+
 ## Privacy and limitations
 
 - **Local-only, read-only.** Inputs are opened backed read-only; only
