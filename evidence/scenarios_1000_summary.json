@@ -54,7 +54,7 @@
     "os": "Linux-7.0.0-58-generic-x86_64-with-glibc2.39",
     "python_version": "3.12.3",
     "ram_total_bytes": 8386322432,
-    "uv_lock_sha256": "9ebbf68bb58211d52d86a336726bef9684abfb7dd070c95410749cb40675387f"
+    "uv_lock_sha256": "a8cfad31a6280147a9bc6d18ddcf7659ccfb162fc3751bfd69d023ed7662a6ce"
   },
   "family_counts": {
     "barcode_reused": 100,
