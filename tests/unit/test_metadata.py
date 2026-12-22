@@ -930,3 +930,20 @@ def test_bytes_and_complex_metadata_families() -> None:
     # bytes != str and complex(1,0) != int 1 conflict; complex agrees.
     assert result.value_conflict_count == 2
     assert TypeFamily.NUMERIC in result.type_families_by_modality["rna"]
+
+
+def test_huge_timedelta_metadata_beyond_int64_ns() -> None:
+    # R1 P3-01: metadata comparison must not OverflowError on
+    # non-ns-unit pd.Timedelta beyond the int64-ns range.
+    huge = pd.Timedelta(days=200_000)
+    inputs = [
+        make_input("rna", ["c1", "c2"], {"lag": object_series([huge, -huge])}),
+        make_input(
+            "atac",
+            ["c1", "c2"],
+            {"lag": object_series([huge, -huge + pd.Timedelta(microseconds=1)])},
+        ),
+    ]
+    result = audit(inputs, {"lag": {"rna": "lag", "atac": "lag"}})
+    # c1 agrees exactly; c2 differs by 1us at huge magnitude: 1 conflict.
+    assert result.fields[0].value_conflict_count == 1

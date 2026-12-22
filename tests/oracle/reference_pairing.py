@@ -157,10 +157,15 @@ def _duration_ns(value: timedelta | np.timedelta64) -> Fraction | str:
         seconds = _np_count(value) * multiple * _SECONDS_PER_UNIT[unit]
         return seconds * 1_000_000_000
     if isinstance(value, pd.Timedelta):
-        # Oracle's own exact path: a pandas Timedelta's stored value
-        # already counts nanoseconds, including any part below one
-        # microsecond that the timedelta fields cannot express.
-        return Fraction(value.value)
+        # Oracle's own exact path (R1 P3-01 lockstep): field
+        # arithmetic over days/seconds/microseconds/nanoseconds is
+        # exact at every magnitude, including the sub-microsecond
+        # part and non-ns-unit timedeltas beyond the int64-ns range
+        # where .value raises OverflowError.
+        return Fraction(
+            ((value.days * 86_400 + value.seconds) * 1_000_000
+             + value.microseconds) * 1_000 + value.nanoseconds
+        )
     total_micros = (
         (value.days * 24 * 3600 + value.seconds) * 1_000_000 + value.microseconds
     )

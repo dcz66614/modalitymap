@@ -148,10 +148,16 @@ def _timedelta_ns(value: timedelta | np.timedelta64) -> Fraction | str:
         count = int(np.asarray(value).view(np.int64).item())
         return count * multiple * factor
     if isinstance(value, pd.Timedelta):
-        # pd.Timedelta carries sub-microsecond resolution; .value is
-        # the exact int64 nanosecond count (FIX-P060-09). The
-        # days/seconds/microseconds fields would truncate it.
-        return Fraction(int(value.value))
+        # Exact field arithmetic (FIX-P060-09, R1 P3-01): the
+        # days/seconds/microseconds/nanoseconds fields are exact at
+        # every magnitude, whereas .value raises OverflowError for
+        # non-ns-unit timedeltas beyond the int64-ns range
+        # (~+/-292 years). Python ints do not overflow, and the
+        # nanoseconds field keeps sub-microsecond exactness.
+        return Fraction(
+            ((value.days * 86_400 + value.seconds) * 1_000_000
+             + value.microseconds) * 1_000 + value.nanoseconds
+        )
     micros = (value.days * 86_400 + value.seconds) * 1_000_000 + value.microseconds
     return Fraction(micros * 1_000)
 

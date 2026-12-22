@@ -780,3 +780,41 @@ def test_nan_like_and_exotic_identity_families() -> None:
     }
     families = index.type_family_mismatches[0].families_by_modality
     assert TypeFamily.NUMERIC in families["rna"]  # Decimal/complex, not string
+
+
+def test_huge_timedelta_identity_beyond_int64_ns() -> None:
+    # R1 P3-01: non-ns-unit pd.Timedelta beyond ~+/-292 years; .value
+    # raises OverflowError there, exact field arithmetic must not.
+    huge = pd.Timedelta(days=200_000)
+    inputs = [
+        make_input("rna", [huge, -huge, huge + pd.Timedelta(microseconds=1)]),
+        make_input("atac", [huge, -huge, huge + pd.Timedelta(microseconds=2)]),
+    ]
+    config = make_config(["rna", "atac"], ["obs_names"])
+    index = build_identity_keys(inputs, config)
+    assert index == oracle.reference_identity_index(inputs, config)
+    assert len(index.valid_keys["rna"] & index.valid_keys["atac"]) == 2
+    assert len(index.valid_keys["rna"]) == 3  # +1us stays distinct
+
+
+def test_timedelta_ns_helpers_agree_across_modules() -> None:
+    # R1 P3-01: identity/coverage/metadata tokenize identically.
+    from modalitymap.core.coverage import _timedelta_ns as coverage_ns
+    from modalitymap.core.identity import _timedelta_ns as identity_ns
+    from modalitymap.core.metadata import _timedelta_ns as metadata_ns
+
+    values = [
+        pd.Timedelta(days=200_000),
+        pd.Timedelta(days=-200_000, microseconds=1),
+        pd.Timedelta(days=10**9),
+        pd.Timedelta(nanoseconds=-5),
+        pd.Timedelta(days=100_000, nanoseconds=1),
+        timedelta(days=3, microseconds=7),
+    ]
+    for value in values:
+        expected = identity_ns(value)
+        assert coverage_ns(value) == expected
+        assert metadata_ns(value) == expected
+    # Distinct magnitudes stay distinct (no truncation/wraparound).
+    tokens = {identity_ns(value) for value in values}
+    assert len(tokens) == len(values)

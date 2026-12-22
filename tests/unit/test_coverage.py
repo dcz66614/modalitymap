@@ -709,3 +709,20 @@ def test_bytes_decimal_huge_int_strata_are_distinct_typed_buckets() -> None:
         "decimal:1/10",
         f"int:{10**30}",
     }
+
+
+def test_huge_timedelta_strata_beyond_int64_ns() -> None:
+    # R1 P3-01: strata bucketing must not OverflowError on
+    # non-ns-unit pd.Timedelta beyond the int64-ns range.
+    huge = pd.Timedelta(days=200_000)
+    inputs = [
+        make_input(
+            "rna",
+            ["c1", "c2", "c3"],
+            {"lag": object_series([huge, huge, -huge])},
+        ),
+        make_input("atac", ["c1", "c2", "c3"], {"lag": object_series([huge] * 3)}),
+    ]
+    _, _, coverage = cover(inputs, {"lag": {"rna": "lag", "atac": "lag"}})
+    rna = [e for e in coverage.entries if e.modality == "rna"]
+    assert sorted(e.raw_rows for e in rna) == [1, 2]  # huge vs -huge buckets
