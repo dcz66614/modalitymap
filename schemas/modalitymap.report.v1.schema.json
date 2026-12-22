@@ -101,6 +101,13 @@
         "partial_paired": {
           "$ref": "#/$defs/nonNegativeInteger"
         },
+        "raw_by_modality": {
+          "additionalProperties": {
+            "$ref": "#/$defs/nonNegativeInteger"
+          },
+          "description": "Raw input rows per modality. ADR-002.",
+          "type": "object"
+        },
         "raw_observations": {
           "$ref": "#/$defs/nonNegativeInteger"
         },
@@ -110,6 +117,13 @@
         "unique_valid_identities": {
           "$ref": "#/$defs/nonNegativeInteger",
           "description": "Distinct valid (unambiguous) identities; equals union."
+        },
+        "valid_by_modality": {
+          "additionalProperties": {
+            "$ref": "#/$defs/nonNegativeInteger"
+          },
+          "description": "Valid unique identities per modality. ADR-002.",
+          "type": "object"
         }
       },
       "required": [
@@ -122,7 +136,9 @@
         "modality_only",
         "duplicate_ambiguous_keys",
         "missing_identity_rows",
-        "orphan_expected"
+        "orphan_expected",
+        "raw_by_modality",
+        "valid_by_modality"
       ],
       "type": "object"
     },
@@ -177,7 +193,8 @@
       "required": [
         "source",
         "scope_fields",
-        "normalization"
+        "normalization",
+        "fields_by_modality"
       ],
       "type": "object"
     },
@@ -347,8 +364,12 @@
             "additionalProperties": {
               "maximum": 1,
               "minimum": 0,
-              "type": "number"
+              "type": [
+                "number",
+                "null"
+              ]
             },
+            "description": "Per-modality missing fraction over raw rows; null when the modality has no raw rows. ADR-002.",
             "type": "object"
           },
           "missingness_difference_count": {
@@ -456,11 +477,16 @@
         "raw_metadata_values_included": {
           "description": "False by default; true only after explicit user opt-in to row-level export.",
           "type": "boolean"
+        },
+        "strata_labels_included": {
+          "description": "True exactly when batch_coverage carries strata group labels (the declared strata values). ADR-002.",
+          "type": "boolean"
         }
       },
       "required": [
         "raw_ids_included",
-        "raw_metadata_values_included"
+        "raw_metadata_values_included",
+        "strata_labels_included"
       ],
       "type": "object"
     },
@@ -539,7 +565,9 @@
     "limitations",
     "pairwise_coverage",
     "complete_coverage",
-    "identity_diagnostics"
+    "identity_diagnostics",
+    "overlap_graph",
+    "diagnostics"
   ],
   "title": "ModalityMap preflight report (P060)",
   "type": "object"

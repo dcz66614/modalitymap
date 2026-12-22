@@ -384,6 +384,38 @@ def test_validate_report_invalid_json(tmp_path: Path) -> None:
     assert "Traceback" not in _combined(result)
 
 
+def test_validate_report_rejects_duplicate_json_keys(tmp_path: Path) -> None:
+    # FIX-P060-06 (T011 P2-01): a duplicated top-level "schema" key
+    # whose first value is bogus must fail closed, not last-key-wins.
+    out = tmp_path / "MM-A"
+    demo = runner.invoke(app, ["demo", "--preset", "MM-A", "--out", str(out)])
+    assert demo.exit_code == 0, _combined(demo)
+    text = (out / "report.json").read_text(encoding="utf-8")
+    duplicated = '{"schema": "bogus", ' + text.lstrip().removeprefix("{")
+    path = tmp_path / "duplicated.json"
+    path.write_text(duplicated, encoding="utf-8")
+    result = runner.invoke(app, ["validate-report", str(path)])
+    assert result.exit_code != 0
+    assert "MM_REPORT_DUPLICATE_KEY" in _stderr(result)
+    assert "Traceback" not in _combined(result)
+
+
+def test_validate_report_rejects_semantically_tampered_report(
+    tmp_path: Path,
+) -> None:
+    out = tmp_path / "MM-A"
+    demo = runner.invoke(app, ["demo", "--preset", "MM-A", "--out", str(out)])
+    assert demo.exit_code == 0, _combined(demo)
+    tampered = json.loads((out / "report.json").read_text(encoding="utf-8"))
+    tampered["counts"]["union"] = 99999
+    path = tmp_path / "tampered.json"
+    path.write_text(json.dumps(tampered), encoding="utf-8")
+    result = runner.invoke(app, ["validate-report", str(path)])
+    assert result.exit_code != 0
+    assert "MM_REPORT_COUNTS_INCONSISTENT" in _stderr(result)
+    assert "Traceback" not in _combined(result)
+
+
 # ---------------------------------------------------------------------------
 # benchmark
 # ---------------------------------------------------------------------------

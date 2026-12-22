@@ -64,6 +64,12 @@ def book_example_completed() -> dict:
             "source": "obs_names",
             "scope_fields": ["sample_id"],
             "normalization": "exact",
+            # ADR-002: fields_by_modality is required.
+            "fields_by_modality": {
+                "rna": ["sample_id", "obs_names"],
+                "atac": ["sample_id", "obs_names"],
+                "protein": ["sample_id", "obs_names"],
+            },
         },
         "counts": {
             "raw_observations": 10,
@@ -77,6 +83,9 @@ def book_example_completed() -> dict:
             "missing_identity_rows": 0,
             # ADR-001: mosaic expectation, so nothing is orphan-expected.
             "orphan_expected": 0,
+            # ADR-002 per-modality raw/valid counts (section 7.2).
+            "raw_by_modality": {"rna": 4, "atac": 3, "protein": 3},
+            "valid_by_modality": {"rna": 4, "atac": 3, "protein": 3},
         },
         "pairwise_overlap": {
             "rna|atac": 2,
@@ -126,9 +135,15 @@ def book_example_completed() -> dict:
             "classified_rows": 10,
             "unaccounted_rows": 0,
         },
+        # ADR-002: overlap_graph/diagnostics required; every pair
+        # overlaps in section 7.2, so the graph is connected.
+        "overlap_graph": {"connected": True, "disconnected_pairs": []},
+        "diagnostics": [],
         "privacy": {
             "raw_ids_included": False,
             "raw_metadata_values_included": False,
+            # ADR-002: no batch_coverage in this excerpt, so no labels.
+            "strata_labels_included": False,
         },
         "limitations": [NOT_MODEL_REGISTRATION_NOTICE],
     }
@@ -409,6 +424,8 @@ def test_schema_counts_cover_book_example_fields(schema: dict) -> None:
         "duplicate_ambiguous_keys",
         "missing_identity_rows",
         "orphan_expected",  # ADR-001
+        "raw_by_modality",  # ADR-002
+        "valid_by_modality",  # ADR-002
     }
     example = copy.deepcopy(book_example_completed())
     assert set(example["counts"]) == counts_required

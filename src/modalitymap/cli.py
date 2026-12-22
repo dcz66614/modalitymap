@@ -10,7 +10,8 @@ coverage -> report -> export):
 * ``demo`` -- a fixed synthetic preset (MM-A..MM-H) built in memory.
 * ``benchmark`` -- timing of the core pipeline on in-memory synthetic
   tables; prints one JSON object and always exits 0 on valid input.
-* ``validate-report`` -- schema-check an exported ``report.json``.
+* ``validate-report`` -- schema- and semantics-check an exported
+  ``report.json`` (duplicate JSON keys are rejected, ADR-002).
 
 Expected failures (``InputError``/``ConfigError``/``SchemaError`` and
 other ``ModalityMapError``s) print ``error [CODE]: message`` to stderr
@@ -611,8 +612,23 @@ def validate_report_command(
             err=True,
         )
         raise typer.Exit(1) from exc
+    def _no_duplicate_keys(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+        # ADR-002: a duplicated key (e.g. a first bogus "schema" hidden
+        # by a second) must fail closed, not last-key-wins.
+        obj: dict[str, Any] = {}
+        for key, value in pairs:
+            if key in obj:
+                raise ModalityMapError(
+                    f"{report_path}: duplicate JSON object key {key!r}",
+                    code="MM_REPORT_DUPLICATE_KEY",
+                )
+            obj[key] = value
+        return obj
+
     try:
-        report = json.loads(text)
+        report = json.loads(text, object_pairs_hook=_no_duplicate_keys)
+    except ModalityMapError as error:
+        _fail(error)
     except json.JSONDecodeError as exc:
         typer.echo(
             f"error [MM_SCHEMA_INVALID_JSON]: {report_path}: invalid JSON "

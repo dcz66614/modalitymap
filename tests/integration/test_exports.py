@@ -205,11 +205,41 @@ def test_row_level_export_requires_identity_index(tmp_path: Path) -> None:
 
 
 def test_null_coverage_is_empty_csv_cell(tmp_path: Path) -> None:
-    report, _ = build(preset_mm_b())
-    entry = dict(report["batch_coverage"][0])
-    entry["complete_coverage"] = None
-    entry["paired_coverage"] = None
-    report = {**report, "batch_coverage": [entry]}
+    # ADR-002 semantic validation rejects hand-nulled coverages, so
+    # build a report whose null is genuine: rna's only row has a
+    # missing identity, so its strata bucket has zero valid
+    # identities and null coverages.
+    inputs = [
+        ModalityInput(
+            name="rna",
+            source_path="synthetic://rna",
+            obs_names=[""],
+            obs=pd.DataFrame({"batch_id": ["b1"]}),
+        ),
+        ModalityInput(
+            name="atac",
+            source_path="synthetic://atac",
+            obs_names=["c1"],
+            obs=pd.DataFrame({"batch_id": ["b1"]}),
+        ),
+    ]
+    config = RunConfig(
+        modalities=("rna", "atac"),
+        identity=IdentityConfig(
+            source=IdentitySource.OBS_NAMES,
+            fields_by_modality={"rna": ["obs_names"], "atac": ["obs_names"]},
+            normalization=Normalization.EXACT,
+            expectation=Expectation.MOSAIC,
+        ),
+        shared_field_map={},
+        strata_field_map={"batch_id": {"rna": "batch_id", "atac": "batch_id"}},
+    )
+    index = build_identity_keys(inputs, config.identity)
+    pairing = analyze_pairing(index)
+    metadata = audit_metadata(inputs, index, config.shared_field_map)
+    coverage = compute_batch_coverage(inputs, index, pairing, config.strata_field_map)
+    report = build_report(pairing, metadata, coverage, index, config)
+    assert report["batch_coverage"][0]["complete_coverage"] is None
     export_report(report, tmp_path)
     rows = read_csv(tmp_path / "batch_coverage.csv")
     assert rows[1][-2:] == ["", ""]

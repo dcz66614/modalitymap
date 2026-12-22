@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import copy
 import dataclasses
 import json
 import math
@@ -107,6 +108,9 @@ def test_fixed_example_7_2_report_validates_with_book_counts() -> None:
         "duplicate_ambiguous_keys": 0,
         "missing_identity_rows": 0,
         "orphan_expected": 0,
+        # ADR-002 per-modality counts (book section 7.2 raw/valid).
+        "raw_by_modality": {"rna": 4, "atac": 3, "protein": 3},
+        "valid_by_modality": {"rna": 4, "atac": 3, "protein": 3},
     }
     assert report["pairwise_overlap"] == {
         "rna|atac": 2,
@@ -213,6 +217,9 @@ def test_default_report_contains_no_raw_ids_or_metadata_values() -> None:
     assert report["privacy"] == {
         "raw_ids_included": False,
         "raw_metadata_values_included": False,
+        # ADR-002: batch strata labels are in the default report and
+        # the flag must say so.
+        "strata_labels_included": True,
     }
     donor = next(e for e in report["metadata_audit"] if e["field"] == "donor_id")
     assert donor["value_conflict_count"] == 1
@@ -229,6 +236,7 @@ def test_include_row_ids_includes_conflict_examples_and_sets_privacy() -> None:
     assert report["privacy"] == {
         "raw_ids_included": True,
         "raw_metadata_values_included": True,
+        "strata_labels_included": True,
     }
     donor = next(e for e in report["metadata_audit"] if e["field"] == "donor_id")
     assert donor["conflict_examples"] == [
@@ -417,3 +425,158 @@ def test_1000_scenarios_reports_valid_and_match_truth(
         assert (
             diagnostics["missing_identity"]["rows"] == truth.missing_identity_rows
         ), scenario.scenario_id
+
+
+
+# ---------------------------------------------------------------------------
+# FIX-P060-06 / ADR-002: semantic validation tamper regressions (T011
+# P2-01, P2-10 flag, P3-01, P3-02). Each tampered invariant class must
+# be rejected with its stable MM_REPORT_* code; the untampered report
+# validates.
+# ---------------------------------------------------------------------------
+
+
+def _tamper_base() -> dict[str, Any]:
+    report, _ = pipeline(preset_mm_b())
+    return copy.deepcopy(report)
+
+
+def _assert_rejected(report: dict[str, Any], code: str) -> None:
+    with pytest.raises(SchemaError) as excinfo:
+        validate_report(report)
+    assert excinfo.value.code == code or code in str(excinfo.value)
+
+
+def test_semantic_untampered_report_validates() -> None:
+    validate_report(_tamper_base())
+
+
+def test_semantic_rejects_inflated_union() -> None:
+    report = _tamper_base()
+    report["counts"]["union"] = 99999
+    _assert_rejected(report, "MM_REPORT_COUNTS_INCONSISTENT")
+
+
+def test_semantic_rejects_unaccounted_rows() -> None:
+    report = _tamper_base()
+    report["row_accounting"]["unaccounted_rows"] = 5
+    report["row_accounting"]["classified_rows"] -= 5
+    _assert_rejected(report, "MM_REPORT_ROW_ACCOUNTING_INCONSISTENT")
+
+
+def test_semantic_rejects_privacy_contradiction_examples_under_false_flag() -> None:
+    report = custom_report(
+        _secret_inputs(),
+        shared_field_map=_SECRET_MAPS["shared"],
+        strata_field_map=_SECRET_MAPS["strata"],
+    )
+    assert report["privacy"]["raw_metadata_values_included"] is False
+    donor = next(e for e in report["metadata_audit"] if e["field"] == "donor_id")
+    donor["conflict_examples"] = [
+        {"values_by_modality": {"rna": "'DONOR-SECRET-A'"}}
+    ]
+    _assert_rejected(report, "MM_REPORT_PRIVACY_INCONSISTENT")
+
+
+def test_semantic_rejects_privacy_contradiction_true_flag_without_examples() -> None:
+    report = custom_report(
+        _secret_inputs(),
+        shared_field_map=_SECRET_MAPS["shared"],
+        strata_field_map=_SECRET_MAPS["strata"],
+        include_row_ids=True,
+    )
+    for entry in report["metadata_audit"]:
+        del entry["conflict_examples"]
+    _assert_rejected(report, "MM_REPORT_PRIVACY_INCONSISTENT")
+
+
+def test_semantic_rejects_strata_flag_both_ways() -> None:
+    report = _tamper_base()
+    assert report["batch_coverage"]
+    assert report["privacy"]["strata_labels_included"] is True
+    report["privacy"]["strata_labels_included"] = False
+    _assert_rejected(report, "MM_REPORT_PRIVACY_INCONSISTENT")
+
+    report = _tamper_base()
+    report["batch_coverage"] = []
+    _assert_rejected(report, "MM_REPORT_PRIVACY_INCONSISTENT")
+
+
+def test_semantic_rejects_unknown_modality() -> None:
+    report = _tamper_base()
+    report["complete_coverage"]["bogus"] = 0.5
+    _assert_rejected(report, "MM_REPORT_UNKNOWN_MODALITY")
+
+    report = _tamper_base()
+    report["batch_coverage"][0]["modality"] = "bogus"
+    _assert_rejected(report, "MM_REPORT_UNKNOWN_MODALITY")
+
+    report = _tamper_base()
+    report["metadata_audit"][0]["missing_fractions"]["bogus"] = 0.0
+    _assert_rejected(report, "MM_REPORT_UNKNOWN_MODALITY")
+
+
+@pytest.mark.parametrize(
+    "section", ["overlap_graph", "diagnostics"]
+)
+def test_schema_rejects_deleted_required_section(section: str) -> None:
+    report = _tamper_base()
+    del report[section]
+    _assert_rejected(report, "MM_SCHEMA_VALIDATION")
+
+
+def test_schema_rejects_deleted_fields_by_modality() -> None:
+    report = _tamper_base()
+    del report["identity"]["fields_by_modality"]
+    _assert_rejected(report, "MM_SCHEMA_VALIDATION")
+
+
+def test_semantic_rejects_missing_limitation_notice() -> None:
+    report = _tamper_base()
+    report["limitations"] = ["all good, model-ready"]
+    _assert_rejected(report, "MM_REPORT_LIMITATION_MISSING")
+
+
+def test_semantic_rejects_valid_above_raw_and_bad_retention() -> None:
+    report = _tamper_base()
+    report["counts"]["valid_by_modality"]["rna"] = (
+        report["counts"]["raw_by_modality"]["rna"] + 1
+    )
+    _assert_rejected(report, "MM_REPORT_COUNTS_INCONSISTENT")
+
+    report = _tamper_base()
+    report["retention_preview"]["intersection_retention"] = 0.99
+    _assert_rejected(report, "MM_REPORT_COUNTS_INCONSISTENT")
+
+
+def test_missing_fraction_null_on_zero_raw_rows() -> None:
+    # P3-01: an empty modality's missing fraction is undefined (null),
+    # not a misleading 0.0; a modality with rows keeps its fraction.
+    inputs = [
+        ModalityInput(
+            name="rna",
+            source_path="synthetic://rna",
+            obs_names=["c1", "c2"],
+            obs=pd.DataFrame({"donor_id": ["d1", None]}),
+        ),
+        ModalityInput(
+            name="atac",
+            source_path="synthetic://atac",
+            obs_names=[],
+            obs=pd.DataFrame({"donor_id": pd.Series([], dtype=object)}),
+        ),
+    ]
+    report = custom_report(
+        inputs,
+        shared_field_map={"donor_id": {"rna": "donor_id", "atac": "donor_id"}},
+    )
+    validate_report(report)
+    donor = report["metadata_audit"][0]
+    assert donor["missing_fractions"] == {"rna": 0.5, "atac": None}
+    assert report["counts"]["raw_by_modality"] == {"rna": 2, "atac": 0}
+    assert report["counts"]["valid_by_modality"] == {"rna": 2, "atac": 0}
+    assert report["privacy"]["strata_labels_included"] is False
+
+    # Tampering the null back to 0.0 is a semantic violation.
+    donor["missing_fractions"]["atac"] = 0.0
+    _assert_rejected(report, "MM_REPORT_COUNTS_INCONSISTENT")

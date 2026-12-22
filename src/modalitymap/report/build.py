@@ -13,7 +13,8 @@ only. Conflict example values appear only when
 ``run_config.include_row_ids`` is true, and the privacy flags say so.
 Batch/strata labels are aggregate group labels and are shown as such
 (the schema carries them by design); a limitation note states this
-whenever batch coverage is present.
+whenever batch coverage is present, and the privacy flag
+``strata_labels_included`` says so in machine-readable form (ADR-002).
 """
 
 from __future__ import annotations
@@ -161,7 +162,10 @@ def _diagnostics(
 
 
 def _metadata_audit_section(
-    metadata: MetadataAudit, *, include_examples: bool
+    metadata: MetadataAudit,
+    *,
+    include_examples: bool,
+    raw_counts: dict[str, int],
 ) -> list[dict[str, Any]]:
     section: list[dict[str, Any]] = []
     for field_audit in metadata.fields:
@@ -173,7 +177,14 @@ def _metadata_audit_section(
                 for modality, families in field_audit.type_families_by_modality.items()
             },
             "family_drift": has_family_drift(field_audit),
-            "missing_fractions": dict(field_audit.missing_fractions),
+            # ADR-002: null on a zero denominator (modality with no raw
+            # rows), not the audit's placeholder 0.0.
+            "missing_fractions": {
+                modality: (
+                    None if raw_counts.get(modality, 0) == 0 else fraction
+                )
+                for modality, fraction in field_audit.missing_fractions.items()
+            },
             "value_conflict_count": field_audit.value_conflict_count,
             "missingness_difference_count": field_audit.missingness_difference_count,
         }
@@ -322,6 +333,14 @@ def build_report(
             "duplicate_ambiguous_keys": pairing.duplicate_ambiguous_keys,
             "missing_identity_rows": pairing.missing_identity_rows,
             "orphan_expected": orphan_count,
+            "raw_by_modality": {
+                modality: pairing.raw_counts[modality]
+                for modality in pairing.modalities
+            },
+            "valid_by_modality": {
+                modality: pairing.modality_counts[modality]
+                for modality in pairing.modalities
+            },
         },
         "pairwise_overlap": dict(pairing.pairwise_overlap),
         "pairwise_coverage": dict(pairing.pairwise_coverage),
@@ -352,7 +371,9 @@ def build_report(
             for entry in coverage.entries
         ],
         "metadata_audit": _metadata_audit_section(
-            metadata, include_examples=include_row_ids
+            metadata,
+            include_examples=include_row_ids,
+            raw_counts=pairing.raw_counts,
         ),
         "retention_preview": {
             "intersection_retained": pairing.intersection_count,
@@ -375,6 +396,8 @@ def build_report(
         "privacy": {
             "raw_ids_included": include_row_ids,
             "raw_metadata_values_included": include_row_ids,
+            # ADR-002: true exactly when strata labels are in the report.
+            "strata_labels_included": bool(coverage.entries),
         },
         "limitations": _limitations(
             pairing, metadata, coverage, identity_index, expectation, orphan_count

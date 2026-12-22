@@ -99,6 +99,8 @@ def _assert_report_matches_truth(report: dict[str, Any], scenario: Scenario) -> 
     assert report["privacy"] == {
         "raw_ids_included": False,
         "raw_metadata_values_included": False,
+        # ADR-002: flag tells the truth about strata labels present.
+        "strata_labels_included": bool(report["batch_coverage"]),
     }
 
 
