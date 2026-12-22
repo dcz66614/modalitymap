@@ -20,7 +20,7 @@ Environment: Linux-7.0.0-58-generic-x86_64-with-glibc2.39, 4 CPUs,
 | Q01 | 1,000 fixed-seed scenarios, identity classification 100% vs independent oracle | `uv run pytest tests/e2e/test_scenarios_1000.py -q -s` | PASS — 4 passed; 1,000/1,000 scenarios, identity index + pairing result + metadata audit exactly equal the oracle per scenario, counts/pairwise/patterns/diagnostics equal generator truth, aggregate digest `feb064a5e56f830ba6b3a151e749e4c1e5821ca85323295113809787b7f77019` (`evidence/scenarios_1000_summary.json`) |
 | Q02 | duplicate / missing / mismatch detection precision = recall = 100% (synthetic scope, §8.1) | same run (`test_confusion_matrix_precision_recall_are_exact`) | PASS — duplicate rows TP 684/FP 0/FN 0/TN 13,331; missing rows TP 298/FP 0/FN 0/TN 13,717; identity type-family mismatch TP 40/FP 0/FN 0/TN 1,090; metadata value conflict TP 194/FP 0/FN 0/TN 2,806; metadata family drift TP 40/FP 0/FN 0/TN 2,960; precision = recall = 1.0 for all five |
 | Q03 | row accounting 100%, `input_rows == classified_rows` | same scenario run + full suite `uv run pytest -q` | PASS — `unaccounted_rows == 0` in all 1,000 scenarios (14,015 raw rows), in the 10k benchmark (24,449 rows), and in every CLI demo/inspect report in the suite |
-| Q04 | 10,000 union identities, 3 modalities, core P95 ≤ 3 s (20 repeats, I/O excluded) | `uv run python scripts/benchmark_pairing.py --cells 10000 --modalities 3 --repeat 20 --seed 20261129 --out evidence/benchmark_10k.json` | PASS — exit 0; median 0.747 s, P95 0.794 s, max 0.940 s (nearest-rank P95; union exactly 10,000, 24,449 raw rows, intersection 5,963, unaccounted 0; loadavg ~2.1/3.1/3.4 on the shared VM) |
+| Q04 | 10,000 union identities, 3 modalities, core P95 ≤ 3 s (20 repeats, I/O excluded) | `uv run python scripts/benchmark_pairing.py --cells 10000 --modalities 3 --repeat 20 --seed 20261129 --out evidence/benchmark_10k.json` | PASS — exit 0; median 0.704 s, P95 0.870 s, max 0.875 s (nearest-rank P95; union exactly 10,000, 24,449 raw rows, intersection 5,963, unaccounted 0; git_head 8decec3 recorded in evidence/benchmark_10k.json) |
 | Q05 | `.h5ad` / `.h5mu` backed read-only fixtures pass | `uv run pytest tests/integration/test_io_backed.py tests/e2e/test_cli_e2e.py -q` (in full suite) | PASS — backed `read_h5ad`/`read_h5mu(backed="r")` fixtures, X not materialized (backed dataset checks), subprocess `inspect` exit 0 on written `.h5mu` and 3×`.h5ad`, counts match preset truth |
 | Q06 | input SHA-256 unchanged | same tests (hash before/after every input file) | PASS — `.h5mu` and all `.h5ad` input hashes identical after inspect; handles closed (overwrite/delete after load) |
 | Q07 | no outbound requests; default report has no raw IDs | `uv run pytest tests/integration/test_offline_privacy.py -q` (in full suite); FIX-R1: `scripts/check_ui_network.py` (Playwright, throwaway venv) | PASS within stated scope — socket-block/redaction tests plus FIX-R1 browser capture: 80 requests, all loopback, 0 external, 1 loopback websocket (`evidence/ui_network_requests.json`); see honest-scope note below |
@@ -145,7 +145,7 @@ uv sync --frozen   # exit 0; modalitymap 1.0.0 installed
 uv run modalitymap --version   # modalitymap 1.0.0
 uv run python scripts/benchmark_pairing.py --cells 10000 --modalities 3 \
     --repeat 20 --seed 20261129 --out evidence/benchmark_10k.json
-                   # exit 0; median 0.747 s, P95 0.794 s, max 0.940 s
+                   # exit 0; median 0.704 s, P95 0.870 s, max 0.875 s
 uv run pytest tests/e2e/test_scenarios_1000.py -q -s
                    # 4 passed; EVIDENCE_SUMMARY_JSON captured verbatim
                    # (pretty-printed) into evidence/scenarios_1000_summary.json
@@ -154,7 +154,7 @@ uv run modalitymap validate-report <tmp>/demo-MM-A/report.json
                    # exit 0; OK modalitymap.report/v1 run_id=MM-DEMO-MM-A
 uv run ruff check .            # exit 0; All checks passed!
 uv run mypy src/modalitymap    # exit 0; Success, 24 source files
-uv run pytest -q               # exit 0; 348 passed, 90 warnings, 97.36 s
+uv run pytest -q               # exit 0; 391 passed (coordinator re-run at R1 fix-round freeze)
 uv run python scripts/verify_release.py build    # exit 0 (see release/)
 uv run python scripts/verify_release.py verify   # exit 0; PASS
 sha256sum -c release/SHA256SUMS.txt                 # exit 0; all OK

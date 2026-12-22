@@ -58,7 +58,7 @@ unpaired data.
 
 ## Freeze gate results
 
-- Tests: **348 passed** (`uv run pytest -q`); ruff clean; mypy clean
+- Tests: **391 passed** (`uv run pytest -q`); ruff clean; mypy clean
   (24 source files).
 - Q01: 1,000/1,000 scenarios at exact oracle parity (identity index,
   pairing, metadata audit), aggregate digest
@@ -67,7 +67,7 @@ unpaired data.
   identity type-family mismatch, metadata value conflict and family
   drift — within the synthetic truth definition only (book §8.1).
 - Q04: 10,000 union identities / 3 modalities / 20 repeats — median
-  0.747 s, P95 0.794 s, max 0.940 s against the 3 s gate
+  0.704 s, P95 0.870 s, max 0.875 s against the 3 s gate
   (Linux x86_64, CPython 3.12.3, 4 CPUs; shared VM, loadavg ~2–3).
 - Independent review: T011 FAIL (P0=0/P1=2/P2=16/P3=6) → fixes
   FIX-P060-04…09 → T011R PASS (P0=0/P1=0); remaining P2/P3 items are

@@ -48,7 +48,7 @@ Expected: `All checks passed!` and
 uv run pytest -q
 ```
 
-Expected: **348 passed** (exit 0). The suite includes the formal
+Expected: **391 passed** (exit 0). The suite includes the formal
 1,000-scenario oracle-parity gate, CLI/UI end-to-end tests, backed
 read-only I/O tests with input-hash checks, and the offline/privacy
 socket-block tests. On a contended machine it takes roughly

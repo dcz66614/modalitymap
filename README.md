@@ -8,7 +8,7 @@ which cells would be retained, which would be excluded, and which
 identities cannot be matched safely.
 
 > **Status: v1.0.0, validated on synthetic data only** (fixed presets,
-> 1,000 generated scenarios against an independent oracle, 348 tests).
+> 1,000 generated scenarios against an independent oracle, 391 tests).
 > It has not been validated on real research data. `WINDOWS_NOT_TESTED`
 > (Linux x86_64 / CPython 3.12.3 only).
 >
