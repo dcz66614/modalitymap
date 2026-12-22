@@ -311,13 +311,18 @@ def audit_metadata(
         missing_counts: dict[str, int] = {}
         missing_fractions: dict[str, float] = {}
         series_by_modality: dict[str, pd.Series] = {}
+        values_by_modality: dict[str, list[object]] = {}
         for modality in mapped:
             column = per_modality[modality]
             series = _column_series(inputs_by_name[modality], logical_field, column)
             series_by_modality[modality] = series
             columns[modality] = column
             dtypes[modality] = str(series.dtype)
+            # Materialize once: the profile below and the per-identity
+            # comparison both read from this list. Per-cell Series.iloc
+            # in the comparison loop dominated core time (FIX-P060-03).
             values = series.tolist()
+            values_by_modality[modality] = values
             families[modality] = _families_of(
                 values, categorical=isinstance(series.dtype, pd.CategoricalDtype)
             )
@@ -327,20 +332,20 @@ def audit_metadata(
 
         conflict_keys: list[TypedKey] = []
         missingness_differences = 0
-        present_by_key: dict[TypedKey, dict[str, object]] = {}
         for key, rows in rows_by_key.items():
-            present: dict[str, object] = {}
+            present_count = 0
+            non_null: list[object] = []
             for modality in mapped:
                 row_index = rows.get(modality)
-                if row_index is not None:
-                    # iloc yields the stored scalar (e.g. np.int64), so
-                    # conflict-example reprs name the stored value.
-                    present[modality] = series_by_modality[modality].iloc[row_index]
-            if len(present) < 2:
+                if row_index is None:
+                    continue
+                present_count += 1
+                value = values_by_modality[modality][row_index]
+                if not _is_null(value):
+                    non_null.append(value)
+            if present_count < 2:
                 continue
-            present_by_key[key] = present
-            non_null = [value for value in present.values() if not _is_null(value)]
-            if non_null and len(non_null) < len(present):
+            if non_null and len(non_null) < present_count:
                 missingness_differences += 1
             if len(non_null) >= 2:
                 tokens = {_value_token(value) for value in non_null}
@@ -348,12 +353,17 @@ def audit_metadata(
                     conflict_keys.append(key)
 
         conflict_keys.sort(key=repr)
+        # Examples are capped, so read their stored scalars via iloc:
+        # tolist() yields Python scalars (1, True) where iloc yields the
+        # stored scalar (np.int64(1), np.True_), and conflict-example
+        # reprs must keep naming the stored value exactly as before.
         examples = tuple(
             ConflictExample(
                 identity_key=key,
                 values_by_modality={
-                    modality: repr(value)
-                    for modality, value in present_by_key[key].items()
+                    modality: repr(series_by_modality[modality].iloc[rows_by_key[key][modality]])
+                    for modality in mapped
+                    if modality in rows_by_key[key]
                 },
             )
             for key in conflict_keys[:MAX_CONFLICT_EXAMPLES]
