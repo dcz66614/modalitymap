@@ -5,7 +5,8 @@ from __future__ import annotations
 import dataclasses
 import importlib.util
 import sys
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
+from decimal import Decimal
 from pathlib import Path
 from types import ModuleType
 
@@ -792,3 +793,103 @@ def test_1000_scenarios_match_oracle_and_truth(scenarios_1000: list[Scenario]) -
             assert has_family_drift(produced_field) == has_family_drift(expected_field)
             assert len(produced_field.conflict_examples) <= 5
     assert mismatches == [], f"oracle mismatches in scenarios: {mismatches[:10]}"
+
+
+# ---------------------------------------------------------------------------
+# FIX-P060-08: exact numeric / exotic metadata comparison (P2-06/08/09)
+# ---------------------------------------------------------------------------
+
+
+def test_exact_numeric_beyond_float53_conflicts() -> None:
+    inputs = [
+        make_input(
+            "rna",
+            ["c1", "c2", "c3", "c4"],
+            {"f": object_series([2**53 + 1, np.uint64(2**64 - 1), 10**400, 1])},
+        ),
+        make_input(
+            "atac",
+            ["c1", "c2", "c3", "c4"],
+            {
+                "f": object_series(
+                    [float(2**53), np.uint64(2**64 - 2), 10**400 + 1, 1.0]
+                )
+            },
+        ),
+    ]
+    result = field_of(audit_both(inputs, {"f": {"rna": "f", "atac": "f"}}), "f")
+    # c1/c2 differ beyond float precision; c3 huge ints differ exactly
+    # (no OverflowError); only c4 (1 vs 1.0) agrees.
+    assert result.value_conflict_count == 3
+    assert result.missingness_difference_count == 0
+
+
+def test_decimal_exact_metadata_and_numeric_family() -> None:
+    inputs = [
+        make_input(
+            "rna",
+            ["c1", "c2", "c3"],
+            {"f": object_series([Decimal("0.1"), Decimal(1), Decimal("NaN")])},
+        ),
+        make_input(
+            "atac",
+            ["c1", "c2", "c3"],
+            {"f": object_series([0.1, 1.0, Decimal("NaN")])},
+        ),
+    ]
+    result = field_of(audit_both(inputs, {"f": {"rna": "f", "atac": "f"}}), "f")
+    # Decimal("0.1") is exactly 1/10; float 0.1 is not -> conflict.
+    # Decimal(1) == 1.0 agrees; Decimal NaN vs NaN is null vs null.
+    assert result.value_conflict_count == 1
+    assert result.missingness_difference_count == 0
+    assert result.missing_counts == {"rna": 1, "atac": 1}
+    assert result.type_families_by_modality == {
+        "rna": (TypeFamily.NUMERIC,),
+        "atac": (TypeFamily.NUMERIC,),
+    }
+    assert not has_family_drift(result)
+
+
+def test_timedelta_metadata_agree_conflict_and_nat_null() -> None:
+    inputs = [
+        make_input(
+            "rna",
+            ["c1", "c2", "c3"],
+            {
+                "f": object_series(
+                    [np.timedelta64(1, "D"), np.timedelta64(1, "D"), np.timedelta64("NaT", "ns")]
+                )
+            },
+        ),
+        make_input(
+            "atac",
+            ["c1", "c2", "c3"],
+            {"f": object_series([timedelta(hours=24), timedelta(days=2), timedelta(days=1)])},
+        ),
+    ]
+    result = field_of(audit_both(inputs, {"f": {"rna": "f", "atac": "f"}}), "f")
+    assert result.value_conflict_count == 1  # c2 only
+    assert result.missingness_difference_count == 1  # c3 NaT vs value
+    assert result.type_families_by_modality == {
+        "rna": (TypeFamily.DATETIME,),
+        "atac": (TypeFamily.DATETIME,),
+    }
+
+
+def test_bytes_and_complex_metadata_families() -> None:
+    inputs = [
+        make_input(
+            "rna",
+            ["c1", "c2", "c3"],
+            {"f": object_series([b"a", 1 + 2j, 1 + 0j])},
+        ),
+        make_input(
+            "atac",
+            ["c1", "c2", "c3"],
+            {"f": object_series(["a", 1 + 2j, 1])},
+        ),
+    ]
+    result = field_of(audit_both(inputs, {"f": {"rna": "f", "atac": "f"}}), "f")
+    # bytes != str and complex(1,0) != int 1 conflict; complex agrees.
+    assert result.value_conflict_count == 2
+    assert TypeFamily.NUMERIC in result.type_families_by_modality["rna"]

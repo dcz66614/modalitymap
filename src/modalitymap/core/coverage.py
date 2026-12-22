@@ -22,19 +22,23 @@ Contract (frozen ``BatchCoverage`` / ``BatchCoverageEntry`` shapes in
   duplicate/missing rows is still reported with null coverages.
 * Strata values use the strictly typed encoding discipline of
   identity components: ``int 1``, ``"1"``, ``True`` and ``1.0`` are
-  four distinct strata, and datetimes bucket by instant (``Timestamp``
-  / ``datetime`` / ``date`` / ``np.datetime64`` representations of one
-  instant share a bucket; naive values are read on the same epoch
-  scale as tz-aware UTC values). Rows whose strata value is missing
-  -- ``None`` / NaN / ``pandas.NA`` / NaT (including
-  ``np.datetime64("NaT")``) or the empty string, mirroring identity
-  missingness -- fall into the explicit missing-stratum bucket
+  four distinct strata, ``bytes``/``Decimal``/``complex`` keep their
+  own exact tokens, timedeltas bucket by exact duration, and
+  datetimes bucket by instant (``Timestamp`` / ``datetime`` /
+  ``date`` / ``np.datetime64`` representations of one instant share
+  a bucket; naive values are read on the same epoch scale as
+  tz-aware UTC values). Rows whose strata value is missing --
+  ``None`` / any NaN-like value / ``pandas.NA`` / NaT (datetime or
+  timedelta) or the empty string, mirroring identity missingness --
+  fall into the explicit missing-stratum bucket
   (``strata_value == "<missing>"``) and are never dropped: per
   configured (modality, field), ``raw_rows`` summed over buckets
   equals the modality's raw row count. An unhashable strata value
   fails closed with ``MM_INPUT_UNHASHABLE_STRATA``, mirroring T004.
 * ``strata_value`` is the canonical typed string form of the bucket:
   ``"bool:True"``, ``"int:1"``, ``"float:1.0"``, ``"str:b1"``,
+  ``"bytes:b'b1'"``, ``"decimal:1/10"``, ``"complex:(1, 2)"``,
+  ``"timedelta:86400000000000ns"``,
   ``"datetime:2024-01-01T00:00:00"`` (the instant rendered on the
   naive-UTC scale), ``"other:<type>:<repr>"``, or ``"<missing>"``.
   The type prefix keeps ``int 1`` and ``"1"`` distinct in exported
@@ -67,7 +71,9 @@ from __future__ import annotations
 import math
 from collections import Counter
 from collections.abc import Hashable, Mapping, Sequence
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
+from decimal import Decimal
+from fractions import Fraction
 from typing import cast
 
 import numpy as np
@@ -99,63 +105,147 @@ _INCONSISTENT_CODE = "MM_COVERAGE_INCONSISTENT_INPUTS"
 _MISSING_TOKEN: tuple[str, Hashable] = ("missing", "")
 
 
+# Exact nanosecond factors per NumPy time unit (see identity.py).
+_NS_PER_UNIT: dict[str, Fraction] = {
+    "Y": Fraction(31_556_952_000_000_000),
+    "M": Fraction(2_629_746_000_000_000),
+    "W": Fraction(604_800_000_000_000),
+    "D": Fraction(86_400_000_000_000),
+    "h": Fraction(3_600_000_000_000),
+    "m": Fraction(60_000_000_000),
+    "s": Fraction(1_000_000_000),
+    "ms": Fraction(1_000_000),
+    "us": Fraction(1_000),
+    "ns": Fraction(1),
+    "ps": Fraction(1, 1_000),
+    "fs": Fraction(1, 1_000_000),
+    "as": Fraction(1, 1_000_000_000),
+}
+_EPOCH_ORDINAL = date(1970, 1, 1).toordinal()
+_DATE_UNITS = frozenset({"Y", "M", "W", "D"})
+
+
 def _is_missing_strata(value: object) -> bool:
     """True for missing strata values (identity missingness discipline).
 
-    ``None`` / NaN / ``pandas.NA`` / NaT (including
-    ``np.datetime64("NaT")``) and the empty string are missing, exactly
-    as for identity components; no trimming is applied (coverage has
-    no normalization config), so a whitespace-only string is a real
-    string stratum.
+    ``None`` / NaN-like (float NaN, ``Decimal`` NaN, complex NaN
+    components) / ``pandas.NA`` / NaT (datetime or timedelta) and the
+    empty string are missing, exactly as for identity components; no
+    trimming is applied (coverage has no normalization config), so a
+    whitespace-only string is a real string stratum.
     """
     if value is None or value is pd.NA or value is pd.NaT:
         return True
     if isinstance(value, (float, np.floating)):
         return math.isnan(float(value))
-    if isinstance(value, np.datetime64):
+    if isinstance(value, Decimal):
+        return value.is_nan()
+    if isinstance(value, (complex, np.complexfloating)):
+        return math.isnan(float(value.real)) or math.isnan(float(value.imag))
+    if isinstance(value, (np.datetime64, np.timedelta64)):
         return bool(np.isnat(value))
     return isinstance(value, str) and value == ""
 
 
-def _instant_token(value: object) -> tuple[str, Hashable]:
-    """Canonical instant token for a datetime strata value.
+def _instant_ns(value: datetime | date | np.datetime64) -> Fraction | str:
+    """Exact instant in nanoseconds since the epoch (UTC scale)."""
+    if isinstance(value, np.datetime64):
+        unit, multiple = np.datetime_data(value.dtype)
+        if unit in _DATE_UNITS:
+            try:
+                days = int(
+                    np.asarray(value.astype("datetime64[D]")).view(np.int64).item()
+                )
+            except (ValueError, OverflowError):
+                return str(value)
+            return Fraction(days * 86_400_000_000_000)
+        factor = _NS_PER_UNIT.get(unit)
+        if factor is None:
+            return str(value)
+        count = int(np.asarray(value).view(np.int64).item())
+        return count * multiple * factor
+    if isinstance(value, datetime):
+        if isinstance(value, pd.Timestamp):
+            try:
+                return Fraction(int(value.value))
+            except (ValueError, OverflowError):
+                pass
+        days = value.date().toordinal() - _EPOCH_ORDINAL
+        micros = (
+            ((days * 24 + value.hour) * 60 + value.minute) * 60 + value.second
+        ) * 1_000_000 + value.microsecond
+        ns = micros * 1_000 + int(getattr(value, "nanosecond", 0))
+        offset = value.utcoffset()
+        if offset is not None:
+            offset_micros = (
+                (offset.days * 86_400 + offset.seconds) * 1_000_000
+                + offset.microseconds
+            )
+            ns -= offset_micros * 1_000
+        return Fraction(ns)
+    return Fraction((value.toordinal() - _EPOCH_ORDINAL) * 86_400_000_000_000)
 
-    Mirrors the metadata auditor: nanosecond epoch value (UTC-based
-    for tz-aware values), with a distinct microsecond tag for
-    instants outside the ``Timestamp`` nanosecond range.
-    """
-    try:
-        return ("datetime", int(pd.Timestamp(value).value))
-    except (ValueError, OverflowError, TypeError):
-        pass
-    try:
-        micros = int(np.datetime64(cast("date | np.datetime64", value), "us").astype(np.int64))
-    except (ValueError, OverflowError, TypeError):
-        return ("datetime-raw", str(value))
-    return ("datetime-us", micros)
+
+def _timedelta_ns(value: timedelta | np.timedelta64) -> Fraction | str:
+    """Exact duration in nanoseconds (unit-normalized)."""
+    if isinstance(value, np.timedelta64):
+        unit, multiple = np.datetime_data(value.dtype)
+        factor = _NS_PER_UNIT.get(unit)
+        if factor is None:
+            return str(value)
+        count = int(np.asarray(value).view(np.int64).item())
+        return count * multiple * factor
+    micros = (value.days * 86_400 + value.seconds) * 1_000_000 + value.microseconds
+    return Fraction(micros * 1_000)
+
+
+def _exact_payload(value: float | Decimal) -> Fraction | str:
+    """Exact payload for a Decimal/complex component (NaN excluded)."""
+    if isinstance(value, Decimal):
+        if value.is_infinite():
+            return "Infinity" if value > 0 else "-Infinity"
+        return Fraction(value)
+    number = float(value)
+    if math.isinf(number):
+        return "Infinity" if number > 0 else "-Infinity"
+    return Fraction(number)
 
 
 def _strata_token(value: object, modality: str, logical_field: str) -> tuple[str, Hashable]:
     """Strictly typed bucket token for one strata value.
 
-    Unlike metadata comparison, integer and float strata stay
-    distinct (``("int", 1)`` vs ``("float", 1.0)``), matching the
-    identity-key discipline. ``-0.0`` canonicalizes to ``0.0`` so the
-    bucket's string form does not depend on row order.
+    Unlike metadata comparison, integer, float and Decimal strata
+    stay distinct (``("int", 1)`` vs ``("float", 1.0)`` vs
+    ``("decimal", Fraction(1))``), matching the identity-key
+    discipline. ``-0.0`` canonicalizes to ``0.0`` so the bucket's
+    string form does not depend on row order.
     """
     if _is_missing_strata(value):
         return _MISSING_TOKEN
     if isinstance(value, (bool, np.bool_)):
         return ("bool", bool(value))
+    # timedelta/datetime64 must precede int (np.timedelta64 is an
+    # np.integer subclass and int() on it raises).
+    if isinstance(value, (timedelta, np.timedelta64)):
+        return ("timedelta", _timedelta_ns(value))
+    if isinstance(value, (datetime, date, np.datetime64)):
+        return ("datetime", _instant_ns(value))
     if isinstance(value, (int, np.integer)):
         return ("int", int(value))
     if isinstance(value, (float, np.floating)):
         number = float(value)
         return ("float", 0.0 if number == 0.0 else number)
+    if isinstance(value, Decimal):
+        return ("decimal", _exact_payload(value))
+    if isinstance(value, (complex, np.complexfloating)):
+        return (
+            "complex",
+            (_exact_payload(float(value.real)), _exact_payload(float(value.imag))),
+        )
     if isinstance(value, str):
         return ("str", value)
-    if isinstance(value, (datetime, date, np.datetime64)):
-        return _instant_token(value)
+    if isinstance(value, (bytes, np.bytes_)):
+        return ("bytes", bytes(value))
     try:
         hash(value)
     except TypeError:
@@ -164,7 +254,7 @@ def _strata_token(value: object, modality: str, logical_field: str) -> tuple[str
             f"of type {type(value).__name__} is unhashable",
             code="MM_INPUT_UNHASHABLE_STRATA",
         ) from None
-    return (f"other:{type(value).__name__}", value)
+    return (f"other:{type(value).__name__}", cast(Hashable, value))
 
 
 def _strata_value_string(token: tuple[str, Hashable]) -> str:
@@ -180,12 +270,22 @@ def _strata_value_string(token: tuple[str, Hashable]) -> str:
         return f"float:{payload!r}"
     if tag == "str":
         return f"str:{payload}"
+    if tag == "bytes":
+        return f"bytes:{payload!r}"
+    if tag == "decimal":
+        return f"decimal:{payload}"
+    if tag == "complex":
+        return f"complex:{payload!r}"
+    if tag == "timedelta":
+        return f"timedelta:{payload}ns"
     if tag == "datetime":
-        return f"datetime:{pd.Timestamp(cast(int, payload)).isoformat()}"
-    if tag == "datetime-us":
-        return f"datetime:{np.datetime64(cast(int, payload), 'us')}"
-    if tag == "datetime-raw":
-        return f"datetime:{payload}"
+        if isinstance(payload, Fraction) and payload.denominator == 1:
+            ns = int(payload)
+            try:
+                return f"datetime:{pd.Timestamp(ns).isoformat()}"
+            except (ValueError, OverflowError):
+                return f"datetime:{np.datetime64(ns // 1_000, 'us')}"
+        return f"datetime:{payload}ns"
     return f"{tag}:{payload!r}"
 
 

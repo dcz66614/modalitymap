@@ -5,7 +5,8 @@ from __future__ import annotations
 import dataclasses
 import math
 from collections import Counter
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
+from decimal import Decimal
 
 import numpy as np
 import pandas as pd  # type: ignore[import-untyped]
@@ -622,3 +623,58 @@ def test_1000_scenarios_match_brute_force(scenarios_1000: list[Scenario]) -> Non
                 )
                 assert total == index.raw_counts[modality], scenario.scenario_id
     assert mismatches == [], f"brute-force mismatches in scenarios: {mismatches[:10]}"
+
+
+# ---------------------------------------------------------------------------
+# FIX-P060-08: exotic strata bucketing (P2-06/09)
+# ---------------------------------------------------------------------------
+
+
+def test_timedelta_strata_merge_spellings_and_nat_missing() -> None:
+    inputs = [
+        make_input(
+            "rna",
+            ["A", "B", "C"],
+            {
+                "batch_id": object_series(
+                    [np.timedelta64(1, "D"), timedelta(hours=24), np.timedelta64("NaT", "ns")]
+                )
+            },
+        ),
+        make_input("atac", ["A", "B", "C"], {"batch_id": ["b1", "b1", "b1"]}),
+    ]
+    _, _, coverage = cover(inputs, {"batch_id": {"rna": "batch_id", "atac": "batch_id"}})
+    by_key = entries_by_key(coverage)
+    merged = by_key[("rna", "batch_id", "timedelta:86400000000000ns")]
+    assert (merged.raw_rows, merged.valid_identities) == (2, 2)
+    missing = by_key[("rna", "batch_id", MISSING_STRATA_VALUE)]
+    assert (missing.raw_rows, missing.valid_identities) == (1, 1)
+
+
+def test_bytes_decimal_huge_int_strata_are_distinct_typed_buckets() -> None:
+    inputs = [
+        make_input(
+            "rna",
+            ["A", "B", "C", "D"],
+            {
+                "batch_id": object_series(
+                    [b"b1", "b1", Decimal("0.1"), 10**30]
+                )
+            },
+        ),
+        make_input(
+            "atac",
+            ["A", "B", "C", "D"],
+            {"batch_id": ["b1", "b1", "b1", "b1"]},
+        ),
+    ]
+    _, _, coverage = cover(inputs, {"batch_id": {"rna": "batch_id", "atac": "batch_id"}})
+    values = {
+        entry.strata_value for entry in coverage.entries if entry.modality == "rna"
+    }
+    assert values == {
+        "bytes:b'b1'",
+        "str:b1",
+        "decimal:1/10",
+        f"int:{10**30}",
+    }

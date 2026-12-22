@@ -64,7 +64,9 @@ from __future__ import annotations
 
 import math
 from collections.abc import Hashable, Mapping, Sequence
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
+from decimal import Decimal
+from fractions import Fraction
 from typing import cast
 
 import numpy as np
@@ -94,9 +96,33 @@ _INCONSISTENT_CODE = "MM_METADATA_INCONSISTENT_IDENTITY_INDEX"
 _FAMILY_ORDER: tuple[TypeFamily, ...] = tuple(TypeFamily)
 
 
-def _is_null(value: object) -> bool:
-    """True for metadata nulls: None / NaN / pandas.NA / NaT.
+# Exact nanosecond factors per NumPy time unit (see identity.py).
+_NS_PER_UNIT: dict[str, Fraction] = {
+    "Y": Fraction(31_556_952_000_000_000),
+    "M": Fraction(2_629_746_000_000_000),
+    "W": Fraction(604_800_000_000_000),
+    "D": Fraction(86_400_000_000_000),
+    "h": Fraction(3_600_000_000_000),
+    "m": Fraction(60_000_000_000),
+    "s": Fraction(1_000_000_000),
+    "ms": Fraction(1_000_000),
+    "us": Fraction(1_000),
+    "ns": Fraction(1),
+    "ps": Fraction(1, 1_000),
+    "fs": Fraction(1, 1_000_000),
+    "as": Fraction(1, 1_000_000_000),
+}
+_EPOCH_ORDINAL = date(1970, 1, 1).toordinal()
+_DATE_UNITS = frozenset({"Y", "M", "W", "D"})
+_SAFE_FLOAT_INT = 2**53
 
+
+def _is_null(value: object) -> bool:
+    """True for metadata nulls: None / NaN-like / pandas.NA / NaT.
+
+    NaN-like covers float and NumPy floating NaN, ``Decimal``
+    NaN/sNaN, and complex values with a NaN component; NaT covers
+    ``pd.NaT``, ``np.datetime64`` NaT and ``np.timedelta64`` NaT.
     The empty string is a string value here, not a null (section 5.8);
     identity components treat it as missing, metadata does not.
     """
@@ -104,26 +130,35 @@ def _is_null(value: object) -> bool:
         return True
     if isinstance(value, (float, np.floating)):
         return math.isnan(float(value))
-    if isinstance(value, np.datetime64):
+    if isinstance(value, Decimal):
+        return value.is_nan()
+    if isinstance(value, (complex, np.complexfloating)):
+        return math.isnan(float(value.real)) or math.isnan(float(value.imag))
+    if isinstance(value, (np.datetime64, np.timedelta64)):
         return bool(np.isnat(value))
     return False
 
 
 def _value_family(value: object) -> TypeFamily:
-    """Observed type family of one value (book section 5.8)."""
+    """Observed type family of one value (book section 5.8).
+
+    Reporting families are the frozen ``TypeFamily`` enum; token
+    families are finer (``bytes`` reports under STRING, timedelta
+    under DATETIME, while their comparison tokens stay distinct).
+    Decimal and complex are numeric, never string.
+    """
     if _is_null(value):
         return TypeFamily.NULL
     # bool must precede int: bool is an int subclass in Python.
     if isinstance(value, (bool, np.bool_)):
         return TypeFamily.BOOLEAN
+    # timedelta must precede int: np.timedelta64 is an np.integer.
+    if isinstance(value, (timedelta, np.timedelta64, datetime, date, np.datetime64)):
+        return TypeFamily.DATETIME
     if isinstance(value, (int, np.integer)):
         return TypeFamily.INTEGER
-    if isinstance(value, (float, np.floating)):
+    if isinstance(value, (float, np.floating, Decimal, complex, np.complexfloating)):
         return TypeFamily.NUMERIC
-    if isinstance(value, str):
-        return TypeFamily.STRING
-    if isinstance(value, (datetime, date, np.datetime64)):
-        return TypeFamily.DATETIME
     return TypeFamily.STRING
 
 
@@ -140,53 +175,115 @@ def _families_of(values: Sequence[object], *, categorical: bool) -> tuple[TypeFa
     return tuple(sorted(families, key=_FAMILY_ORDER.index))
 
 
-def _instant_token(value: object) -> tuple[str, Hashable]:
-    """Canonical instant token for a datetime-family value.
+def _instant_ns(value: datetime | date | np.datetime64) -> Fraction | str:
+    """Exact instant in nanoseconds since the epoch (UTC scale)."""
+    if isinstance(value, np.datetime64):
+        unit, multiple = np.datetime_data(value.dtype)
+        if unit in _DATE_UNITS:
+            try:
+                days = int(
+                    np.asarray(value.astype("datetime64[D]")).view(np.int64).item()
+                )
+            except (ValueError, OverflowError):
+                return str(value)
+            return Fraction(days * 86_400_000_000_000)
+        factor = _NS_PER_UNIT.get(unit)
+        if factor is None:
+            return str(value)
+        count = int(np.asarray(value).view(np.int64).item())
+        return count * multiple * factor
+    if isinstance(value, datetime):
+        if isinstance(value, pd.Timestamp):
+            try:
+                return Fraction(int(value.value))
+            except (ValueError, OverflowError):
+                pass
+        days = value.date().toordinal() - _EPOCH_ORDINAL
+        micros = (
+            ((days * 24 + value.hour) * 60 + value.minute) * 60 + value.second
+        ) * 1_000_000 + value.microsecond
+        ns = micros * 1_000 + int(getattr(value, "nanosecond", 0))
+        offset = value.utcoffset()
+        if offset is not None:
+            offset_micros = (
+                (offset.days * 86_400 + offset.seconds) * 1_000_000
+                + offset.microseconds
+            )
+            ns -= offset_micros * 1_000
+        return Fraction(ns)
+    return Fraction((value.toordinal() - _EPOCH_ORDINAL) * 86_400_000_000_000)
 
-    ``Timestamp.value`` is nanoseconds since the epoch (UTC-based for
-    tz-aware values), so ``Timestamp`` / ``datetime`` / ``date`` /
-    ``np.datetime64`` representations of one instant share a token.
-    Instants outside the nanosecond Timestamp range (years beyond
-    1677-2262) fall back to a microsecond token under a distinct tag,
-    which can never collide with an in-range instant.
-    """
+
+def _timedelta_ns(value: timedelta | np.timedelta64) -> Fraction | str:
+    """Exact duration in nanoseconds (unit-normalized)."""
+    if isinstance(value, np.timedelta64):
+        unit, multiple = np.datetime_data(value.dtype)
+        factor = _NS_PER_UNIT.get(unit)
+        if factor is None:
+            return str(value)
+        count = int(np.asarray(value).view(np.int64).item())
+        return count * multiple * factor
+    micros = (value.days * 86_400 + value.seconds) * 1_000_000 + value.microseconds
+    return Fraction(micros * 1_000)
+
+
+def _exact_payload(value: float | Decimal) -> int | Fraction | str:
+    """Exact numeric payload: safe integral float -> int, else Fraction."""
+    if isinstance(value, Decimal):
+        if value.is_infinite():
+            return "Infinity" if value > 0 else "-Infinity"
+        return Fraction(value)
+    number = float(value)
+    if math.isinf(number):
+        return "Infinity" if number > 0 else "-Infinity"
+    if number.is_integer() and abs(number) <= _SAFE_FLOAT_INT:
+        return int(number)
     try:
-        return ("datetime", int(pd.Timestamp(value).value))
-    except (ValueError, OverflowError, TypeError):
-        pass
-    try:
-        micros = int(np.datetime64(cast("date | np.datetime64", value), "us").astype(np.int64))
-    except (ValueError, OverflowError, TypeError):
-        return ("datetime-raw", str(value))
-    return ("datetime-us", micros)
+        return Fraction(value)
+    except (TypeError, ValueError, OverflowError):
+        return Fraction(number)
 
 
 def _value_token(value: object) -> tuple[str, Hashable]:
-    """Canonical comparison token for one non-null metadata value.
+    """Canonical exact comparison token for one non-null metadata value.
 
-    Numeric integers and floats share the ``"num"`` token via float
-    conversion (the frozen oracle/truth semantics; magnitudes beyond
-    2**53 therefore compare at float precision). Booleans, strings and
-    datetimes keep distinct tags, so ``True != 1`` and ``"1" != 1``.
+    Integers, floats and Decimals share the ``"num"`` token with an
+    exact payload (never ``float()`` coercion, so magnitudes beyond
+    2**53 and huge ints compare exactly and never overflow).
+    Booleans, strings, bytes, complex, datetimes and timedeltas keep
+    distinct tags, so ``True != 1``, ``"1" != 1`` and ``b"1" != "1"``.
     Categorical values arrive as their scalars and tokenize by scalar
     type. Unknown types tokenize by type name and value (``repr`` for
     unhashable values), mirroring plain ``==`` on same-type values.
     """
     if isinstance(value, (bool, np.bool_)):
         return ("bool", bool(value))
+    # timedelta/datetime64 must precede int (np.timedelta64 is an
+    # np.integer subclass and float()/int() on it raises).
+    if isinstance(value, (timedelta, np.timedelta64)):
+        return ("timedelta", _timedelta_ns(value))
+    if isinstance(value, (datetime, date, np.datetime64)):
+        return ("datetime", _instant_ns(value))
     if isinstance(value, (int, np.integer)):
-        return ("num", float(value))
+        return ("num", int(value))
     if isinstance(value, (float, np.floating)):
-        return ("num", float(value))
+        return ("num", _exact_payload(cast(float, value)))
+    if isinstance(value, Decimal):
+        return ("num", _exact_payload(value))
+    if isinstance(value, (complex, np.complexfloating)):
+        return (
+            "complex",
+            (_exact_payload(float(value.real)), _exact_payload(float(value.imag))),
+        )
     if isinstance(value, str):
         return ("str", value)
-    if isinstance(value, (datetime, date, np.datetime64)):
-        return _instant_token(value)
+    if isinstance(value, (bytes, np.bytes_)):
+        return ("bytes", bytes(value))
     try:
         hash(value)
     except TypeError:
         return (f"other:{type(value).__name__}", repr(value))
-    return (f"other:{type(value).__name__}", value)
+    return (f"other:{type(value).__name__}", cast(Hashable, value))
 
 
 def _column_series(

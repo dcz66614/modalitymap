@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import importlib.util
 import sys
-from datetime import date, datetime
+from datetime import UTC, date, datetime, timedelta
+from decimal import Decimal
+from fractions import Fraction
 from pathlib import Path
 from types import ModuleType
 
@@ -214,7 +216,7 @@ def test_datetime_canonicalization() -> None:
     config = make_config(["rna", "atac"], ["obs_names"])
     index = build_identity_keys(inputs, config)
     assert index.valid_keys["rna"] == index.valid_keys["atac"]
-    assert (("datetime", "2024-01-01"),) in index.valid_keys["rna"]
+    assert (("date", Fraction(1_704_067_200_000_000_000)),) in index.valid_keys["rna"]
 
 
 def test_type_family_mismatch_recorded_without_coercion() -> None:
@@ -463,14 +465,14 @@ def test_numpy_datetime64_nat_is_missing_identity_component() -> None:
 
     assert index == expected  # full IdentityIndex equality
     assert index.missing_rows == {"rna": (0,), "atac": (1,)}
+    # Day-unit datetime64 is the calendar-date family (FIX-P060-08).
     assert index.valid_keys["rna"] == {
-        (("datetime", "2024-01-01"),),
-        (("datetime", "2024-01-02"),),
+        (("date", Fraction(1_704_067_200_000_000_000)),),
+        (("date", Fraction(1_704_153_600_000_000_000)),),
     }
-    assert index.valid_keys["atac"] == {(("datetime", "2024-01-01"),)}
-    for modality in ("rna", "atac"):
-        assert (("datetime", "NaT"),) not in index.valid_keys[modality]
-        assert (("datetime", "NaT"),) not in index.duplicate_groups[modality]
+    assert index.valid_keys["atac"] == {
+        (("date", Fraction(1_704_067_200_000_000_000)),)
+    }
     nat_records = [
         r for r in index.row_records if r.status is RowStatus.MISSING_IDENTITY
     ]
@@ -523,8 +525,12 @@ def test_numpy_datetime64_nat_in_obs_column_is_missing() -> None:
     # Repeated NaT rows are missing, never a duplicate ("NaT") group.
     assert index.missing_rows == {"rna": (0, 2), "atac": ()}
     assert index.duplicate_groups == {"rna": {}, "atac": {}}
-    assert index.valid_keys["rna"] == {(("datetime", "2024-01-01"),)}
-    assert index.valid_keys["atac"] == {(("datetime", "2024-01-01"),)}
+    assert index.valid_keys["rna"] == {
+        (("date", Fraction(1_704_067_200_000_000_000)),)
+    }
+    assert index.valid_keys["atac"] == {
+        (("date", Fraction(1_704_067_200_000_000_000)),)
+    }
 
 
 def test_metadata_numpy_nat_is_missingness_difference_not_conflict() -> None:
@@ -629,3 +635,103 @@ def test_config_missing_modality_fields_raises_config_error() -> None:
     with pytest.raises(ConfigError) as excinfo:
         build_identity_keys(inputs, config)
     assert excinfo.value.code == "MM_CONFIG_IDENTITY_FIELDS_MISSING_MODALITY"
+
+
+# ---------------------------------------------------------------------------
+# FIX-P060-08: exotic-type identity correctness (P2-06/07/09)
+# ---------------------------------------------------------------------------
+
+
+def test_timedelta_identity_pairs_across_spellings_and_nat_is_missing() -> None:
+    inputs = [
+        make_input(
+            "rna",
+            [np.timedelta64(1, "D"), np.timedelta64("NaT", "ns"), np.timedelta64(90, "m")],
+        ),
+        make_input("atac", [timedelta(hours=24), pd.Timedelta(minutes=90), timedelta(days=2)]),
+    ]
+    config = make_config(["rna", "atac"], ["obs_names"])
+    index = build_identity_keys(inputs, config)
+    assert index == oracle.reference_identity_index(inputs, config)
+    assert index.missing_rows == {"rna": (1,), "atac": ()}
+    assert index.valid_keys["rna"] & index.valid_keys["atac"] == {
+        (("timedelta", Fraction(86_400_000_000_000)),),
+        (("timedelta", Fraction(5_400_000_000_000)),),
+    }
+
+
+def test_huge_int_identity_pairs_exactly() -> None:
+    inputs = [
+        make_input("rna", [10**30, 10**400]),
+        make_input("atac", [10**30, 10**400 + 1]),
+    ]
+    config = make_config(["rna", "atac"], ["obs_names"])
+    index = build_identity_keys(inputs, config)
+    assert index == oracle.reference_identity_index(inputs, config)
+    assert index.valid_keys["rna"] & index.valid_keys["atac"] == {(("int", 10**30),)}
+
+
+def test_datetime_identity_by_instant_offsets_and_naive() -> None:
+    inputs = [
+        make_input(
+            "rna",
+            [
+                datetime.fromisoformat("2024-01-01T01:00:00+01:00"),
+                datetime(2024, 1, 2, 3, 4, 5),
+            ],
+        ),
+        make_input(
+            "atac",
+            [
+                datetime(2024, 1, 1, tzinfo=UTC),
+                np.datetime64("2024-01-02T03:04:05", "s"),
+            ],
+        ),
+    ]
+    config = make_config(["rna", "atac"], ["obs_names"])
+    index = build_identity_keys(inputs, config)
+    assert index == oracle.reference_identity_index(inputs, config)
+    # Same instant in different offsets pairs; naive reads on UTC scale.
+    assert index.valid_keys["rna"] == index.valid_keys["atac"]
+    assert len(index.valid_keys["rna"]) == 2
+
+
+def test_date_identity_distinct_from_datetime_midnight() -> None:
+    inputs = [
+        make_input("rna", [date(2024, 1, 1), datetime(2024, 1, 2)]),
+        make_input(
+            "atac",
+            [np.datetime64("2024-01-01", "D"), np.datetime64("2024-01-02", "D")],
+        ),
+    ]
+    config = make_config(["rna", "atac"], ["obs_names"])
+    index = build_identity_keys(inputs, config)
+    assert index == oracle.reference_identity_index(inputs, config)
+    # date pairs with day-unit datetime64; datetime-at-midnight does not
+    # pair with the calendar date of the same day.
+    assert index.valid_keys["rna"] & index.valid_keys["atac"] == {
+        (("date", Fraction(1_704_067_200_000_000_000)),)
+    }
+
+
+def test_nan_like_and_exotic_identity_families() -> None:
+    inputs = [
+        make_input(
+            "rna",
+            [Decimal("NaN"), Decimal("NaN"), Decimal(1), b"a", 1 + 2j, complex(float("nan"), 0)],
+        ),
+        make_input("atac", [Decimal(1), 1, "a", 1 + 2j, Decimal("sNaN")]),
+    ]
+    config = make_config(["rna", "atac"], ["obs_names"])
+    index = build_identity_keys(inputs, config)
+    assert index == oracle.reference_identity_index(inputs, config)
+    # Decimal NaN / complex NaN are missing, never valid or duplicate keys.
+    assert index.missing_rows == {"rna": (0, 1, 5), "atac": (4,)}
+    assert index.duplicate_groups == {"rna": {}, "atac": {}}
+    # Decimal(1) != int 1, bytes != str; complex pairs with complex.
+    assert index.valid_keys["rna"] & index.valid_keys["atac"] == {
+        (("decimal", Fraction(1)),),
+        (("complex", (Fraction(1), Fraction(2))),),
+    }
+    families = index.type_family_mismatches[0].families_by_modality
+    assert TypeFamily.NUMERIC in families["rna"]  # Decimal/complex, not string

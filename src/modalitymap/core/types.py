@@ -14,10 +14,36 @@ by the independent oracle in ``tests/oracle/reference_pairing.py``):
   the string ``"1"`` and the boolean ``True`` are four distinct key
   components and never pair with each other. NumPy integer/floating/
   boolean scalars encode as their Python counterparts.
-* Missing identity components are: ``None``, NaN, NaT, ``pandas.NA``,
-  the empty string, and (under TRIM normalization) strings that trim to
-  empty. A row with any missing component is ``MISSING_IDENTITY`` and
-  never enters a pairing set.
+* Missing identity components are: ``None``, any NaN-like value
+  (float/NumPy NaN, ``Decimal`` NaN/sNaN, complex with a NaN
+  component), NaT (datetime or timedelta), ``pandas.NA``, the empty
+  string, and (under TRIM normalization) strings that trim to empty.
+  A row with any missing component is ``MISSING_IDENTITY`` and never
+  enters a pairing set. The same NaN-like/NaT set is null in metadata
+  comparison (where the empty string stays a value) and missing in
+  strata bucketing.
+* Exotic-type token families (FIX-P060-08; identity tags, with the
+  frozen ``TypeFamily`` reporting family in parentheses): ``bool``
+  (boolean), ``int`` exact at any magnitude (integer), ``float``
+  exact binary (numeric), ``decimal`` exact ``Fraction`` (numeric),
+  ``complex`` exact components (numeric), ``str`` (string), ``bytes``
+  distinct from ``str`` (string), ``date`` calendar date (datetime),
+  ``datetime`` instant (datetime), ``timedelta`` exact duration
+  (datetime), ``other:<type>`` for anything else hashable (string).
+  Reporting families are coarse because the report schema enum is
+  frozen; equality always uses the finer token. Datetimes tokenize
+  by instant in exact nanoseconds: tz-aware values convert to UTC,
+  naive values read on the same UTC epoch scale (naive midnight
+  pairs with ``00:00Z``), and a ``date`` (or day-or-coarser
+  ``np.datetime64``, read as its period-start date) is a distinct
+  family from a datetime at midnight. Timedeltas
+  (``timedelta``/``pd.Timedelta``/``np.timedelta64`` any unit)
+  tokenize by exact nanosecond duration. Metadata comparison is
+  exact-numeric across int/float/``Decimal`` (``1 == 1.0 ==
+  Decimal(1)``; ``2**53 + 1`` conflicts with ``float(2**53)``;
+  ``Decimal("0.1")`` conflicts with float ``0.1``) while bool, str,
+  bytes, complex, datetime (date = midnight) and timedelta keep
+  distinct tags.
 * TRIM normalization strips leading/trailing whitespace from string
   components only; non-string components are unchanged. EXACT leaves
   every component untouched (so a whitespace-only string is a valid,

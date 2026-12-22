@@ -10,9 +10,21 @@ typed key contract frozen in ``modalitymap.core.types``:
   canonicalize to the same tags and Python values as their Python
   counterparts, so an int64 column and a Python-int list yield
   identical keys.
-* Missing components are ``None``, NaN, NaT, ``pandas.NA``, the empty
-  string, and (under TRIM) strings that trim to empty. Any missing
-  component makes the whole row ``MISSING_IDENTITY`` with no key.
+* Missing components are ``None``, any NaN-like value (float/NumPy
+  NaN, ``Decimal`` NaN/sNaN, a complex value with a NaN component),
+  NaT (datetime or timedelta), ``pandas.NA``, the empty string, and
+  (under TRIM) strings that trim to empty. Any missing component
+  makes the whole row ``MISSING_IDENTITY`` with no key.
+* Exotic typed values keep distinct exact tokens (FIX-P060-08):
+  ``bytes`` never equals ``str``; ``Decimal`` and ``complex`` are
+  exact numeric tokens distinct from int/float; timedeltas
+  (``datetime.timedelta`` / ``pd.Timedelta`` / ``np.timedelta64`` in
+  any unit) tokenize by exact duration in nanoseconds; datetimes
+  tokenize by instant (tz-aware values convert to UTC, naive values
+  read on the same UTC epoch scale, so ``01:00+01:00`` pairs with
+  ``00:00Z`` and with naive midnight), while a calendar ``date``
+  (or day-or-coarser ``np.datetime64``) is a distinct family from a
+  datetime at midnight. Huge Python ints tokenize exactly.
 * EXACT leaves strings untouched (a whitespace-only string is a valid
   key); TRIM strips leading/trailing whitespace from strings only.
   No case folding, no regex, no fuzzy matching, no numeric coercion.
@@ -36,7 +48,9 @@ from __future__ import annotations
 import math
 from collections import Counter
 from collections.abc import Hashable, Sequence
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
+from decimal import Decimal
+from fractions import Fraction
 from typing import cast
 
 import numpy as np
@@ -65,15 +79,129 @@ __all__ = ["build_identity_keys"]
 _FAMILY_ORDER: tuple[TypeFamily, ...] = tuple(TypeFamily)
 
 
+# Exact nanosecond factors per NumPy time unit. Year/month timedelta
+# lengths are NumPy's mean lengths (365.2425 d / a twelfth of that);
+# sub-nanosecond units stay exact as Fractions.
+_NS_PER_UNIT: dict[str, Fraction] = {
+    "Y": Fraction(31_556_952_000_000_000),
+    "M": Fraction(2_629_746_000_000_000),
+    "W": Fraction(604_800_000_000_000),
+    "D": Fraction(86_400_000_000_000),
+    "h": Fraction(3_600_000_000_000),
+    "m": Fraction(60_000_000_000),
+    "s": Fraction(1_000_000_000),
+    "ms": Fraction(1_000_000),
+    "us": Fraction(1_000),
+    "ns": Fraction(1),
+    "ps": Fraction(1, 1_000),
+    "fs": Fraction(1, 1_000_000),
+    "as": Fraction(1, 1_000_000_000),
+}
+_EPOCH_ORDINAL = date(1970, 1, 1).toordinal()
+_DATE_UNITS = frozenset({"Y", "M", "W", "D"})
+
+
 def _is_missing_scalar(value: object) -> bool:
-    """True for None / NaN / NaT / pandas.NA scalar values."""
+    """True for None / NaN-like / NaT / pandas.NA scalar values.
+
+    NaN-like covers float and NumPy floating NaN, ``Decimal``
+    NaN/sNaN, and complex values with a NaN component; NaT covers
+    ``pd.NaT``, ``np.datetime64`` NaT and ``np.timedelta64`` NaT.
+    """
     if value is None or value is pd.NA or value is pd.NaT:
         return True
     if isinstance(value, (float, np.floating)):
         return math.isnan(float(value))
-    if isinstance(value, np.datetime64):
+    if isinstance(value, Decimal):
+        return value.is_nan()
+    if isinstance(value, (complex, np.complexfloating)):
+        return math.isnan(float(value.real)) or math.isnan(float(value.imag))
+    if isinstance(value, (np.datetime64, np.timedelta64)):
         return bool(np.isnat(value))
     return False
+
+
+def _exact_number_payload(value: float | Decimal) -> Fraction | str:
+    """Exact payload for a finite-or-infinite float/Decimal (NaN excluded)."""
+    if isinstance(value, Decimal):
+        if value.is_infinite():
+            return "Infinity" if value > 0 else "-Infinity"
+        return Fraction(value)
+    number = float(value)
+    if math.isinf(number):
+        return "Infinity" if number > 0 else "-Infinity"
+    try:
+        return Fraction(value)
+    except (TypeError, ValueError, OverflowError):
+        # np.longdouble has no Fraction constructor; its float64
+        # rounding is the documented fallback for that exotic type.
+        return Fraction(number)
+
+
+def _timedelta_ns(value: timedelta | np.timedelta64) -> Fraction | str:
+    """Exact duration in nanoseconds (unit-normalized)."""
+    if isinstance(value, np.timedelta64):
+        unit, multiple = np.datetime_data(value.dtype)
+        factor = _NS_PER_UNIT.get(unit)
+        if factor is None:
+            return str(value)
+        count = int(np.asarray(value).view(np.int64).item())
+        return count * multiple * factor
+    micros = (value.days * 86_400 + value.seconds) * 1_000_000 + value.microseconds
+    return Fraction(micros * 1_000)
+
+
+def _instant_ns(value: datetime | date | np.datetime64) -> Fraction | str:
+    """Exact instant in nanoseconds since the epoch.
+
+    Tz-aware datetimes convert to UTC; naive datetimes read on the
+    same epoch scale (naive midnight == ``00:00Z``). A plain ``date``
+    is midnight of that day; day-or-coarser ``np.datetime64`` values
+    are the start of their period. Sub-nanosecond NumPy units stay
+    exact as Fractions.
+    """
+    if isinstance(value, np.datetime64):
+        unit, multiple = np.datetime_data(value.dtype)
+        if unit in _DATE_UNITS:
+            try:
+                days = int(
+                    np.asarray(value.astype("datetime64[D]")).view(np.int64).item()
+                )
+            except (ValueError, OverflowError):
+                return str(value)
+            return Fraction(days * 86_400_000_000_000)
+        factor = _NS_PER_UNIT.get(unit)
+        if factor is None:
+            return str(value)
+        count = int(np.asarray(value).view(np.int64).item())
+        return count * multiple * factor
+    if isinstance(value, datetime):
+        if isinstance(value, pd.Timestamp):
+            try:
+                return Fraction(int(value.value))
+            except (ValueError, OverflowError):
+                pass  # out of ns range: field arithmetic below
+        days = value.date().toordinal() - _EPOCH_ORDINAL
+        micros = (
+            ((days * 24 + value.hour) * 60 + value.minute) * 60 + value.second
+        ) * 1_000_000 + value.microsecond
+        ns = micros * 1_000 + int(getattr(value, "nanosecond", 0))
+        offset = value.utcoffset()
+        if offset is not None:
+            offset_micros = (
+                (offset.days * 86_400 + offset.seconds) * 1_000_000
+                + offset.microseconds
+            )
+            ns -= offset_micros * 1_000
+        return Fraction(ns)
+    return Fraction((value.toordinal() - _EPOCH_ORDINAL) * 86_400_000_000_000)
+
+
+def _is_date_like(value: object) -> bool:
+    """Calendar-date family: ``date`` or day-or-coarser datetime64."""
+    if isinstance(value, np.datetime64):
+        return np.datetime_data(value.dtype)[0] in _DATE_UNITS
+    return isinstance(value, date) and not isinstance(value, datetime)
 
 
 def _encode_component(
@@ -85,20 +213,34 @@ def _encode_component(
     # bool must precede int: bool is an int subclass in Python.
     if isinstance(value, (bool, np.bool_)):
         return ("bool", bool(value))
+    # timedelta/datetime64 must precede int: np.timedelta64 is an
+    # np.integer subclass on the locked NumPy, and int() on it raises.
+    if isinstance(value, (timedelta, np.timedelta64)):
+        return ("timedelta", _timedelta_ns(value))
+    if isinstance(value, (datetime, date, np.datetime64)):
+        tag = "date" if _is_date_like(value) else "datetime"
+        return (tag, _instant_ns(value))
     if isinstance(value, (int, np.integer)):
         return ("int", int(value))
     if isinstance(value, (float, np.floating)):
         return ("float", float(value))
+    if isinstance(value, Decimal):
+        return ("decimal", _exact_number_payload(value))
+    if isinstance(value, (complex, np.complexfloating)):
+        return (
+            "complex",
+            (
+                _exact_number_payload(float(value.real)),
+                _exact_number_payload(float(value.imag)),
+            ),
+        )
     if isinstance(value, str):
         text = value.strip() if normalization is Normalization.TRIM else value
         if text == "":
             return None
         return ("str", text)
-    if isinstance(value, (datetime, date, np.datetime64)):
-        # str() canonicalizes date / datetime / Timestamp / datetime64
-        # onto one textual form per precision (e.g. date(2024, 1, 1)
-        # and np.datetime64("2024-01-01") both give "2024-01-01").
-        return ("datetime", str(value))
+    if isinstance(value, (bytes, np.bytes_)):
+        return ("bytes", bytes(value))
     try:
         hash(value)
     except TypeError:
@@ -110,17 +252,22 @@ def _encode_component(
 
 
 def _family_of(value: object) -> TypeFamily:
-    """Observed type family of a non-missing component value (book 5.8)."""
+    """Observed type family of a non-missing component value (book 5.8).
+
+    Reporting families are the frozen ``TypeFamily`` enum (report
+    schema); token families are finer -- ``bytes`` reports under
+    STRING and timedelta/date under DATETIME, while their identity
+    tokens stay distinct from str/datetime. Decimal and complex are
+    numeric, never string.
+    """
     if isinstance(value, (bool, np.bool_)):
         return TypeFamily.BOOLEAN
+    if isinstance(value, (timedelta, np.timedelta64, datetime, date, np.datetime64)):
+        return TypeFamily.DATETIME
     if isinstance(value, (int, np.integer)):
         return TypeFamily.INTEGER
-    if isinstance(value, (float, np.floating)):
+    if isinstance(value, (float, np.floating, Decimal, complex, np.complexfloating)):
         return TypeFamily.NUMERIC
-    if isinstance(value, str):
-        return TypeFamily.STRING
-    if isinstance(value, (datetime, date, np.datetime64)):
-        return TypeFamily.DATETIME
     return TypeFamily.STRING
 
 

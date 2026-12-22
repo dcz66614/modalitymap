@@ -15,7 +15,8 @@ from __future__ import annotations
 import importlib.util
 import sys
 from collections.abc import Sequence
-from datetime import date, datetime
+from datetime import UTC, date, datetime, timedelta
+from decimal import Decimal
 from pathlib import Path
 from types import ModuleType
 
@@ -85,6 +86,22 @@ _COMPONENTS: list[object] = [
     np.datetime64("2024-01-01"),
     np.datetime64("2024-01-02T03:04:05"),
     np.datetime64("NaT"),
+    # FIX-P060-08 exotic pool: timedelta spellings, Decimal, complex,
+    # bytes, huge ints, infinities, offset datetime spellings.
+    timedelta(days=1),
+    np.timedelta64(24, "h"),
+    np.timedelta64("NaT", "ns"),
+    Decimal(1),
+    Decimal("0.1"),
+    Decimal("NaN"),
+    1 + 2j,
+    complex(float("nan"), 0),
+    b"A",
+    b"1",
+    10**30,
+    float("inf"),
+    datetime(2024, 1, 1, tzinfo=UTC),
+    datetime.fromisoformat("2024-01-01T01:00:00+01:00"),
 ]
 
 _FIELD_SETS: list[tuple[IdentitySource, list[str]]] = [
@@ -127,7 +144,7 @@ def modality_tables(draw: st.DrawFn) -> tuple[list[ModalityInput], IdentityConfi
             if categorical:
                 try:
                     frame_data[field_name] = pd.Categorical(values)
-                except (TypeError, ValueError):
+                except (TypeError, ValueError, OverflowError):
                     # Some hostile pools (several distinct null flavours)
                     # cannot form unique categories; fall back to a
                     # plain column rather than failing generation.
@@ -259,7 +276,8 @@ def assert_pairing_invariants(
     assert result.missing_identity_rows == index.missing_identity_rows
 
 
-@settings(max_examples=250, deadline=None)
+# derandomize: fixed-seed reproducible examples on every machine (P2-16).
+@settings(max_examples=250, deadline=None, derandomize=True)
 @given(case=modality_tables())
 def test_production_pairing_matches_oracle(
     case: tuple[list[ModalityInput], IdentityConfig],
