@@ -122,10 +122,11 @@ def overview_metrics(
 ) -> None:
     """Overview metric rows (book section 4.2).
 
-    ``raw_counts`` (raw observations per modality) comes from the
-    identity index, because the aggregate report carries only the raw
-    total; when it is not supplied the per-modality row shows valid
-    unique identities instead and says so.
+    ``raw_counts`` (raw observations per modality) is supplied by the
+    caller from the identity index; the report itself also carries
+    per-modality raw counts (``counts.raw_by_modality``, ADR-002).
+    When ``raw_counts`` is not supplied the per-modality row shows
+    valid unique identities instead and says so.
     """
     counts = report["counts"]
     modalities = [str(modality) for modality in report["modalities"]]

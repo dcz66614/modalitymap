@@ -12,7 +12,8 @@ excluded from the timings; one untimed verification/warm-up run first
 proves the union size and row accounting of the generated tables.
 
 The result (median / P95 / max, parameters, table shape and the
-environment: CPU count, RAM, OS, Python, ``uv.lock`` SHA-256) is
+environment: CPU count, RAM, OS, Python, ``uv.lock`` SHA-256 and
+git HEAD, null outside a git checkout) is
 printed as JSON and, with ``--out``, also written to that path. The
 exit code is 0 when P95 <= 3.0 s (project book Q04: 10,000 union
 identities, 3 modalities, 20 repeats) and 1 otherwise; the numbers
@@ -34,6 +35,7 @@ import os
 import platform
 import random
 import statistics
+import subprocess
 import sys
 import time
 from pathlib import Path
@@ -146,6 +148,19 @@ def _uv_lock_sha256() -> str | None:
     return hashlib.sha256(lock.read_bytes()).hexdigest()
 
 
+def _git_head() -> str | None:
+    """HEAD commit of the checkout this script lives in, else None."""
+    root = Path(__file__).resolve().parents[1]
+    try:
+        out = subprocess.run(
+            ["git", "-C", str(root), "rev-parse", "HEAD"],
+            capture_output=True, text=True, check=True, timeout=60,
+        ).stdout.strip()
+    except (OSError, subprocess.SubprocessError):
+        return None
+    return out or None
+
+
 def environment() -> dict[str, Any]:
     return {
         "cpu_count": os.cpu_count(),
@@ -159,6 +174,7 @@ def environment() -> dict[str, Any]:
         "modalitymap_version": __version__,
         "pandas_version": pd.__version__,
         "uv_lock_sha256": _uv_lock_sha256(),
+        "git_head": _git_head(),
     }
 
 

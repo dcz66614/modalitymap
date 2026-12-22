@@ -34,18 +34,24 @@ frozen in ``modalitymap.core.types``:
   contribute. Null vs null agrees; null vs non-null is a missingness
   difference, counted separately from value conflicts (one identity
   can count as both). Non-null values compare by a canonical token:
-  numeric ``1`` equals ``1.0`` (compared as floats, matching the
-  frozen oracle/truth semantics), string ``"1"`` never equals numeric
-  ``1``, ``True`` never equals ``1``, categorical values compare by
-  their scalar value under the same rules (a bool category still
-  differs from int ``1``), and datetimes compare by instant --
-  ``Timestamp``, ``datetime``, ``date`` and ``np.datetime64`` values
-  for the same instant are equal. The instant token is the
-  nanosecond epoch value (UTC for tz-aware values; naive values are
-  read on the same epoch scale), not ``str()`` -- metadata comparison
-  is value-based and separate from the T004 identity-key ``str()``
-  canonicalization. Instants outside the ``Timestamp`` nanosecond
-  range fall back to a microsecond token. An identity counts once as
+  numeric ``1`` equals ``1.0`` and ``Decimal(1)`` by exact rational
+  value, never by float coercion (FIX-P060-08: ``2**53 + 1``
+  conflicts with ``float(2**53)``, ``Decimal("0.1")`` conflicts with
+  float ``0.1``, huge ints compare exactly), string ``"1"`` never
+  equals numeric ``1``, ``True`` never equals ``1``, bytes never
+  equal str, complex compares by exact components, timedeltas by
+  exact nanosecond duration (FIX-P060-09, including sub-microsecond
+  ``pd.Timedelta`` values and magnitudes beyond the int64-ns range),
+  categorical values compare by their scalar value under the same
+  rules (a bool category still differs from int ``1``), and
+  datetimes compare by instant -- ``Timestamp``, ``datetime``,
+  ``date`` and ``np.datetime64`` values for the same instant are
+  equal. The instant token is the exact nanosecond epoch value (UTC
+  for tz-aware values; naive values are read on the same epoch
+  scale, sub-microsecond ``Timestamp`` parts included), not
+  ``str()`` -- metadata comparison is value-based and separate from
+  the strictly typed T004 identity keys (where a calendar ``date``
+  never pairs with a datetime at midnight). An identity counts once as
   a value conflict when its non-null tokens are not all equal.
   Conflict examples are capped at ``MAX_CONFLICT_EXAMPLES`` per field,
   ordered by identity-key ``repr``, and carry ``repr()`` of each
