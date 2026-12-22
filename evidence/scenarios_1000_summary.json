@@ -1,0 +1,101 @@
+{
+  "aggregate_digest": "feb064a5e56f830ba6b3a151e749e4c1e5821ca85323295113809787b7f77019",
+  "confusion_matrix": {
+    "duplicate_rows": {
+      "fn": 0,
+      "fp": 0,
+      "precision": 1.0,
+      "recall": 1.0,
+      "tn": 13331,
+      "tp": 684,
+      "unit": "raw row (production row status vs oracle row status)"
+    },
+    "identity_type_family_mismatch": {
+      "fn": 0,
+      "fp": 0,
+      "precision": 1.0,
+      "recall": 1.0,
+      "tn": 1090,
+      "tp": 40,
+      "unit": "identity field position within a scenario (production vs oracle mismatch set)"
+    },
+    "metadata_family_drift": {
+      "fn": 0,
+      "fp": 0,
+      "precision": 1.0,
+      "recall": 1.0,
+      "tn": 2960,
+      "tp": 40,
+      "unit": "(scenario, shared field) with type-family drift (production vs generator truth)"
+    },
+    "metadata_value_conflict": {
+      "fn": 0,
+      "fp": 0,
+      "precision": 1.0,
+      "recall": 1.0,
+      "tn": 2806,
+      "tp": 194,
+      "unit": "(scenario, shared field) with >=1 value conflict (production vs generator truth)"
+    },
+    "missing_rows": {
+      "fn": 0,
+      "fp": 0,
+      "precision": 1.0,
+      "recall": 1.0,
+      "tn": 13717,
+      "tp": 298,
+      "unit": "raw row (production row status vs oracle row status)"
+    }
+  },
+  "count": 1000,
+  "environment": {
+    "cpu_count": 4,
+    "machine": "x86_64",
+    "os": "Linux-7.0.0-58-generic-x86_64-with-glibc2.39",
+    "python_version": "3.12.3",
+    "ram_total_bytes": 8386322432,
+    "uv_lock_sha256": "9ebbf68bb58211d52d86a336726bef9684abfb7dd070c95410749cb40675387f"
+  },
+  "family_counts": {
+    "barcode_reused": 100,
+    "dtype_drift": 80,
+    "duplicate": 120,
+    "fully_paired": 150,
+    "missing_empty": 100,
+    "mixed_adversarial": 30,
+    "modality_only": 100,
+    "mosaic": 200,
+    "trim_collision": 40,
+    "value_conflict": 80
+  },
+  "gates": [
+    "Q01",
+    "Q02",
+    "Q03",
+    "Q09"
+  ],
+  "interpretation_boundary": "Precision/recall 1.0 is within the synthetic definition scope only (project book section 8.1): exact/trim identity truth and injected faults. It is not a claim about biological identity matching on real data.",
+  "parity": {
+    "mismatches": 0,
+    "oracle_comparisons": "identity index, pairing result and metadata audit dataclass equality per scenario",
+    "report_schema": "modalitymap.report/v1 valid for every scenario",
+    "row_accounting_unaccounted_rows": 0,
+    "scenarios_checked": 1000,
+    "scenarios_passed": 1000,
+    "truth_comparisons": "counts, pairwise overlap, membership patterns, metadata conflicts/missingness/type families, diagnostics and row accounting per scenario"
+  },
+  "project": "P060",
+  "schema": "modalitymap.scenarios-1000-summary/v1",
+  "seed": 20261129,
+  "totals": {
+    "duplicate_ambiguous_keys": 312,
+    "duplicate_rows": 684,
+    "identity_type_family_mismatches": 40,
+    "metadata_missingness_differences": 80,
+    "metadata_value_conflicts": 286,
+    "missing_identity_rows": 298,
+    "raw_observations": 14015,
+    "unaccounted_rows": 0,
+    "union_identities": 7040
+  }
+}

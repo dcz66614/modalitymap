@@ -1,0 +1,81 @@
+{
+  "budget": {
+    "p95_limit_s": 3.0,
+    "p95_s": 1.9786167699999169,
+    "pass": true
+  },
+  "environment": {
+    "cpu_count": 4,
+    "machine": "x86_64",
+    "modalitymap_version": "0.1.0",
+    "os": "Linux-7.0.0-58-generic-x86_64-with-glibc2.39",
+    "pandas_version": "3.1.2",
+    "python_implementation": "CPython",
+    "python_version": "3.12.3",
+    "ram_total_bytes": 8386322432,
+    "release": "7.0.0-58-generic",
+    "system": "Linux",
+    "uv_lock_sha256": "9ebbf68bb58211d52d86a336726bef9684abfb7dd070c95410749cb40675387f"
+  },
+  "gate": "Q04",
+  "parameters": {
+    "cells_union_identities": 10000,
+    "modalities": 3,
+    "repeat": 20,
+    "seed": 20261129,
+    "timed_scope": "identity+pairing+metadata+coverage core only; table generation and I/O excluded",
+    "warmup_runs": 1
+  },
+  "project": "P060",
+  "schema": "modalitymap.benchmark/v1",
+  "table_shape": {
+    "all_modalities_intersection": 5963,
+    "modality_raw_counts": {
+      "atac": 8134,
+      "protein": 8145,
+      "rna": 8170
+    },
+    "modality_valid_counts": {
+      "atac": 8134,
+      "protein": 8145,
+      "rna": 8170
+    },
+    "raw_observations": 24449,
+    "row_accounting": {
+      "classified_rows": 24449,
+      "input_rows": 24449,
+      "unaccounted_rows": 0
+    },
+    "union_identities": 10000
+  },
+  "timing_s": {
+    "durations": [
+      1.7382341090001319,
+      1.8104642919997787,
+      1.8916315840001516,
+      1.707708611000271,
+      2.0662535830001616,
+      1.694577750999997,
+      1.7265229260001433,
+      1.59585577200005,
+      1.589757606999683,
+      1.7995104329997957,
+      1.7793443529999422,
+      1.535746847000155,
+      1.7108272119999128,
+      1.9571357310001076,
+      1.619812880000154,
+      1.5867074580000917,
+      1.920260159999998,
+      1.682157583999924,
+      1.9786167699999169,
+      1.7446711709999363
+    ],
+    "max": 2.0662535830001616,
+    "mean": 1.7567898417000152,
+    "median": 1.7323785175001376,
+    "min": 1.535746847000155,
+    "p95": 1.9786167699999169,
+    "p95_method": "nearest-rank: ceil(0.95 * repeat)-th smallest"
+  }
+}
