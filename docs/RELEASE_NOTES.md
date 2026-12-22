@@ -54,7 +54,7 @@ unpaired data.
 - **Packaging:** `uv.lock` (77 packages), MIT `LICENSE`,
   `THIRD_PARTY_NOTICES.md` (dependencies are not all MIT),
   `scripts/verify_release.py` building/verifying the source zip,
-  manifest and SHA256SUMS under `release/`.
+  manifest and SHA256SUMS.txt under `release/`.
 
 ## Freeze gate results
 

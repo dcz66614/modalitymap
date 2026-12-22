@@ -13,13 +13,13 @@ artifact, not source):
   prefix, so rebuilding from the same tree yields the same bytes;
 - ``MANIFEST.json`` and ``source_manifest.csv`` — path, size, SHA-256 and
   role for every tracked file, plus the zip digest;
-- ``SHA256SUMS`` — digests for the zip, both manifests, ``uv.lock`` and
+- ``SHA256SUMS.txt`` — digests for the zip, both manifests, ``uv.lock`` and
   the report schema (``sha256sum -c`` compatible, paths relative to the
   repository root).
 
 ``verify`` re-checks the bundle against the working tree and fails
 (non-zero exit, one line per problem) on any mismatch: manifest vs
-files on disk, zip entries vs manifest, SHA256SUMS vs files, required
+files on disk, zip entries vs manifest, SHA256SUMS.txt vs files, required
 files present (schema, THIRD_PARTY_NOTICES.md, evidence), no forbidden
 paths in the zip (.venv, caches, data files), THIRD_PARTY_NOTICES.md
 covering every package in ``uv.lock``, and version consistency
@@ -137,6 +137,147 @@ def manifest_entries(root: Path, files: list[str]) -> list[dict[str, object]]:
     return entries
 
 
+def lock_packages(lock_text: str) -> dict[str, str]:
+    """Package name -> version for every ``[[package]]`` in uv.lock."""
+    packages: dict[str, str] = {}
+    for block in re.split(r"(?m)^\[\[package\]\]\s*$", lock_text)[1:]:
+        name = re.search(r'(?m)^name = "([^"]+)"', block)
+        version = re.search(r'(?m)^version = "([^"]+)"', block)
+        if name and version:
+            packages[name.group(1)] = version.group(1)
+    return packages
+
+
+def notices_rows(notices_text: str) -> dict[str, tuple[str, str]]:
+    """Package name -> (version, license) from the notices table rows.
+
+    Only real markdown table rows count (R1 P3-03): a package merely
+    mentioned in prose does not satisfy the check.
+    """
+    rows: dict[str, tuple[str, str]] = {}
+    for line in notices_text.splitlines():
+        match = re.match(r"^\|\s*([^|]+?)\s*\|\s*([^|]+?)\s*\|\s*([^|]+?)\s*\|", line)
+        if not match:
+            continue
+        name, version, license_name = (part.strip() for part in match.groups())
+        if name.lower() == "package" or set(name) <= {"-", " "}:
+            continue
+        rows[name] = (version, license_name)
+    return rows
+
+
+def notices_problems(lock_text: str, notices_text: str) -> list[str]:
+    """Every lock package needs a notices row with version + license."""
+    problems: list[str] = []
+    rows = notices_rows(notices_text)
+    for name, version in sorted(lock_packages(lock_text).items()):
+        row = rows.get(name)
+        if row is None:
+            problems.append(f"THIRD_PARTY_NOTICES.md missing table row: {name}")
+        elif row[0] != version:
+            problems.append(
+                f"THIRD_PARTY_NOTICES.md row for {name} has version "
+                f"{row[0]!r} != lock version {version!r}"
+            )
+        elif not row[1] or row[1] in {"-", "unknown"}:
+            problems.append(
+                f"THIRD_PARTY_NOTICES.md row for {name} has no license"
+            )
+    return problems
+
+
+def expected_sums_targets(version: str) -> list[str]:
+    """Paths SHA256SUMS.txt must cover, exactly (plan section 11.1)."""
+    return [
+        f"release/modalitymap-{version}-source.zip",
+        "release/MANIFEST.json",
+        "release/source_manifest.csv",
+        "uv.lock",
+        "schemas/modalitymap.report.v1.schema.json",
+    ]
+
+
+def _sums_target_path(root: Path, release_dir: Path, rel: str) -> Path:
+    """Resolve a sums path; bundle files live in ``release_dir``."""
+    if rel.startswith("release/"):
+        return release_dir / rel[len("release/"):]
+    return root / rel
+
+
+def sums_problems(root: Path, release_dir: Path, version: str) -> list[str]:
+    """SHA256SUMS.txt must list exactly the expected paths, all matching.
+
+    A truncated or padded sums file fails (R1 P3-03), as do malformed
+    lines, duplicates, missing targets and digest mismatches.
+    """
+    sums_path = release_dir / "SHA256SUMS.txt"
+    if not sums_path.is_file():
+        return ["release/SHA256SUMS.txt missing (run build first)"]
+    problems: list[str] = []
+    seen: dict[str, str] = {}
+    for line in sums_path.read_text(encoding="utf-8").splitlines():
+        if not line.strip():
+            continue
+        digest, sep, rel = line.partition("  ")
+        rel = rel.strip()
+        if not sep or not rel or not re.fullmatch(r"[0-9a-f]{64}", digest.strip()):
+            problems.append(f"SHA256SUMS.txt malformed line: {line!r}")
+            continue
+        if rel in seen:
+            problems.append(f"SHA256SUMS.txt duplicate entry: {rel}")
+        seen[rel] = digest.strip()
+    expected = expected_sums_targets(version)
+    for rel in expected:
+        if rel not in seen:
+            problems.append(f"SHA256SUMS.txt missing expected entry: {rel}")
+    for rel in sorted(set(seen) - set(expected)):
+        problems.append(f"SHA256SUMS.txt unexpected entry: {rel}")
+    for rel, digest in seen.items():
+        target = _sums_target_path(root, release_dir, rel)
+        if not target.is_file():
+            problems.append(f"SHA256SUMS.txt target missing: {rel}")
+        elif sha256_bytes(target.read_bytes()) != digest:
+            problems.append(f"SHA256SUMS.txt mismatch: {rel}")
+    return problems
+
+
+def manifest_csv_problems(release_dir: Path, manifest: dict) -> list[str]:
+    """source_manifest.csv must agree row-for-row with MANIFEST.json."""
+    csv_path = release_dir / "source_manifest.csv"
+    if not csv_path.is_file():
+        return ["release/source_manifest.csv missing (run build first)"]
+    problems: list[str] = []
+    rows = list(csv.reader(io.StringIO(csv_path.read_text(encoding="utf-8"))))
+    if not rows or rows[0] != ["path", "size_bytes", "sha256", "file_role"]:
+        return ["source_manifest.csv header mismatch"]
+    csv_entries: dict[str, tuple[str, str, str]] = {}
+    for row in rows[1:]:
+        if len(row) != 4:
+            problems.append(f"source_manifest.csv malformed row: {row!r}")
+            continue
+        if row[0] in csv_entries:
+            problems.append(f"source_manifest.csv duplicate row: {row[0]}")
+        csv_entries[row[0]] = (row[1], row[2], row[3])
+    manifest_entries_map = {
+        str(entry["path"]): (
+            str(entry["size_bytes"]),
+            str(entry["sha256"]),
+            str(entry["file_role"]),
+        )
+        for entry in manifest.get("files", [])
+    }
+    if set(csv_entries) != set(manifest_entries_map):
+        problems.append(
+            "source_manifest.csv file set != MANIFEST.json "
+            f"(only in csv: {sorted(set(csv_entries) - set(manifest_entries_map))[:5]}, "
+            f"only in manifest: {sorted(set(manifest_entries_map) - set(csv_entries))[:5]})"
+        )
+    for rel in sorted(set(csv_entries) & set(manifest_entries_map)):
+        if csv_entries[rel] != manifest_entries_map[rel]:
+            problems.append(f"source_manifest.csv row mismatch vs MANIFEST.json: {rel}")
+    return problems
+
+
 def build(root: Path, release_dir: Path) -> int:
     version = read_version(root)
     files = tracked_files(root)
@@ -185,20 +326,22 @@ def build(root: Path, release_dir: Path) -> int:
         writer.writerow([entry["path"], entry["size_bytes"],
                          entry["sha256"], entry["file_role"]])
     csv_path.write_text(buffer.getvalue(), encoding="utf-8")
-    sums_targets = [
-        f"release/{zip_name}",
-        "release/MANIFEST.json",
-        "release/source_manifest.csv",
-        "uv.lock",
-        "schemas/modalitymap.report.v1.schema.json",
-    ]
     lines = [
-        f"{sha256_bytes((root / rel).read_bytes())}  {rel}" for rel in sums_targets
+        f"{sha256_bytes(_sums_target_path(root, release_dir, rel).read_bytes())}  {rel}"
+        for rel in expected_sums_targets(version)
     ]
-    (release_dir / "SHA256SUMS").write_text("\n".join(lines) + "\n", encoding="utf-8")
+    (release_dir / "SHA256SUMS.txt").write_text(
+        "\n".join(lines) + "\n", encoding="utf-8"
+    )
+    # Plan section 11.1 names the file SHA256SUMS.txt; drop the legacy
+    # name so a stale sums file can never be checked by mistake.
+    legacy_sums = release_dir / "SHA256SUMS"
+    if legacy_sums.is_file():
+        legacy_sums.unlink()
     print(f"built release/{zip_name}: {len(entries)} files, "
           f"{len(zip_data)} bytes, sha256 {sha256_bytes(zip_data)}")
-    print("built release/MANIFEST.json, release/source_manifest.csv, release/SHA256SUMS")
+    print("built release/MANIFEST.json, release/source_manifest.csv, "
+          "release/SHA256SUMS.txt")
     return 0
 
 
@@ -232,13 +375,12 @@ def verify(root: Path, release_dir: Path) -> int:
     if f'REPORT_SCHEMA_NAME = "modalitymap.report/v{major}"' not in config_text:
         problems.append("config REPORT_SCHEMA_NAME does not match schema $id")
 
-    # THIRD_PARTY_NOTICES covers every uv.lock package.
+    # THIRD_PARTY_NOTICES has a real table row (version + license)
+    # for every uv.lock package (R1 P3-03).
     lock_text = (root / "uv.lock").read_text(encoding="utf-8")
-    lock_names = sorted(set(re.findall(r'(?m)^name = "([^"]+)"', lock_text)))
-    notices = (root / "THIRD_PARTY_NOTICES.md").read_text(encoding="utf-8").lower()
-    for name in lock_names:
-        if name.lower() not in notices:
-            problems.append(f"THIRD_PARTY_NOTICES.md missing lock package: {name}")
+    lock_names = sorted(lock_packages(lock_text))
+    notices_text = (root / "THIRD_PARTY_NOTICES.md").read_text(encoding="utf-8")
+    problems.extend(notices_problems(lock_text, notices_text))
 
     # Evidence JSON parses.
     for rel in ("evidence/benchmark_10k.json", "evidence/scenarios_1000_summary.json"):
@@ -303,20 +445,12 @@ def verify(root: Path, release_dir: Path) -> int:
         if manifest.get("zip", {}).get("sha256") != sha256_bytes(zip_path.read_bytes()):
             problems.append("MANIFEST zip sha256 mismatch")
 
-    # SHA256SUMS vs files.
-    sums_path = release_dir / "SHA256SUMS"
-    if not sums_path.is_file():
-        problems.append("release/SHA256SUMS missing (run build first)")
-    else:
-        for line in sums_path.read_text(encoding="utf-8").splitlines():
-            if not line.strip():
-                continue
-            digest, _, rel = line.partition("  ")
-            target = root / rel.strip()
-            if not target.is_file():
-                problems.append(f"SHA256SUMS target missing: {rel}")
-            elif sha256_bytes(target.read_bytes()) != digest.strip():
-                problems.append(f"SHA256SUMS mismatch: {rel}")
+    # source_manifest.csv vs MANIFEST.json (R1 P3-03).
+    if manifest:
+        problems.extend(manifest_csv_problems(release_dir, manifest))
+
+    # SHA256SUMS.txt vs files, exact expected coverage (R1 P3-03).
+    problems.extend(sums_problems(root, release_dir, version))
 
     if problems:
         print(f"verify_release: FAIL ({len(problems)} problem(s))")

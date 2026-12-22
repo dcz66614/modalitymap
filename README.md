@@ -179,7 +179,7 @@ directory, so keep them.
   `evidence/benchmark_10k.json`,
   `evidence/scenarios_1000_summary.json`.
 - Release bundle: `uv run python scripts/verify_release.py build`
-  then `... verify` (source zip, manifest, SHA256SUMS under
+  then `... verify` (source zip, manifest, SHA256SUMS.txt under
   `release/`).
 
 ## License
