@@ -23,7 +23,8 @@ Privacy: the default export is aggregate-only. ``--include-row-ids``
 opts in to row-level ``observations.csv`` plus metadata conflict
 examples and prints a stderr privacy warning first. Strata group
 labels are aggregate labels and do appear in the default report, so a
-sample/donor-like ``--strata-key`` also prints a stderr warning.
+sample/donor/subject/patient/individual/batch-like ``--strata-key``
+also prints a stderr warning.
 """
 
 from __future__ import annotations
@@ -174,6 +175,13 @@ def _print_summary(
         "metadata_value_conflicts: "
         f"{sum(field.value_conflict_count for field in metadata.fields)}"
     )
+    # Surface report diagnostics (identity scope, no valid
+    # identities, disconnected pairs, type-family mismatches) in the
+    # summary, not only inside report.json (T011 P2-15/P3-06).
+    if report["diagnostics"]:
+        typer.echo("diagnostics:")
+        for line in report["diagnostics"]:
+            typer.echo(f"  {line}")
     typer.echo(f"output_dir: {manifest.output_dir}")
     typer.echo(f"report_json: {manifest.output_dir / 'report.json'}")
 
@@ -188,11 +196,25 @@ def _warn_include_row_ids() -> None:
     )
 
 
+#: Substrings (case-insensitive) marking a strata field whose group
+#: labels are likely sample/donor/batch identifiers rather than
+#: innocuous categories (T011 P2-10 heuristic, broadened FIX-P060-07).
+_SENSITIVE_STRATA_SUBSTRINGS: tuple[str, ...] = (
+    "sample",
+    "donor",
+    "subject",
+    "patient",
+    "individual",
+    "batch",
+)
+
+
 def _warn_strata_labels(strata_key: str) -> None:
     typer.echo(
-        f"warning: --strata-key {strata_key!r} looks like a sample/donor "
-        "field; its strata group labels will appear in the default "
-        "report (batch_coverage) even without --include-row-ids.",
+        f"warning: --strata-key {strata_key!r} looks like a "
+        "sample/donor/batch field; its strata group labels will "
+        "appear in the default report (batch_coverage) even without "
+        "--include-row-ids.",
         err=True,
     )
 
@@ -372,8 +394,9 @@ def inspect_command(
         validate_run_config(config)
         if include_row_ids:
             _warn_include_row_ids()
-        if strata_key is not None and (
-            "sample" in strata_key.lower() or "donor" in strata_key.lower()
+        if strata_key is not None and any(
+            marker in strata_key.lower()
+            for marker in _SENSITIVE_STRATA_SUBSTRINGS
         ):
             _warn_strata_labels(strata_key)
         pairing, metadata, report, manifest = _run_pipeline(inputs, config, out)

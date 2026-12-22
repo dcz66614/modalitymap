@@ -92,6 +92,9 @@ def _joined(mapping: Mapping[str, Any]) -> str:
         value = mapping[key]
         if isinstance(value, list):
             value = "+".join(str(item) for item in value)
+        elif value is None:
+            # Null fraction (zero denominator) is n/a, never "None".
+            value = "n/a"
         elif isinstance(value, float):
             value = f"{value:.1%}"
         parts.append(f"{key}={value}")

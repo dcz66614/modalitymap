@@ -133,7 +133,9 @@ def _identity_diagnostics(identity_index: IdentityIndex) -> dict[str, Any]:
 
 
 def _diagnostics(
-    pairing: PairingResult, identity_index: IdentityIndex
+    pairing: PairingResult,
+    identity_index: IdentityIndex,
+    run_config: RunConfig,
 ) -> list[str]:
     lines: list[str] = []
     for mismatch in identity_index.type_family_mismatches:
@@ -157,6 +159,39 @@ def _diagnostics(
         lines.append(
             f"Modalities '{first}' and '{second}' share no valid identity "
             "under the declared identity rule."
+        )
+    # T011 P3-06 (plan invariant 10): a modality contributing zero
+    # valid identities must be named explicitly, not left as a bare
+    # zero in the counts.
+    for modality in pairing.modalities:
+        if pairing.modality_counts[modality] == 0:
+            lines.append(
+                f"[MM_DIAGNOSTIC_NO_VALID_IDENTITIES] Modality "
+                f"'{modality}' has no valid identities under the "
+                "declared identity rule (every row was missing or "
+                "duplicate-ambiguous, or the modality is empty); it "
+                "cannot pair with any other modality."
+            )
+    # T011 P2-15 (book section 3.4): duplicate-ambiguous keys with no
+    # identity scope field configured are the barcode-reuse signature
+    # -- prompt the user to check identity scope. A scope is
+    # configured when identity keys carry more than one field (e.g.
+    # sample_id + obs_names); arity is validated equal across
+    # modalities, so checking any modality suffices, but check all
+    # for robustness against hand-built configs.
+    has_scope = any(
+        len(run_config.identity.fields_by_modality[modality]) > 1
+        for modality in pairing.modalities
+    )
+    if identity_index.duplicate_ambiguous_keys and not has_scope:
+        lines.append(
+            "[MM_DIAGNOSTIC_IDENTITY_SCOPE] "
+            f"{identity_index.duplicate_ambiguous_keys} "
+            "duplicate-ambiguous identity keys were excluded and no "
+            "identity scope field is configured; check the identity "
+            "scope -- if barcodes are reused across samples, add a "
+            "scope field (e.g. sample_id) to the identity so reused "
+            "barcodes resolve per sample instead of collapsing."
         )
     return lines
 
@@ -387,7 +422,7 @@ def build_report(
             ],
         },
         "identity_diagnostics": _identity_diagnostics(identity_index),
-        "diagnostics": _diagnostics(pairing, identity_index),
+        "diagnostics": _diagnostics(pairing, identity_index, run_config),
         "row_accounting": {
             "input_rows": pairing.row_accounting.input_rows,
             "classified_rows": pairing.row_accounting.classified_rows,

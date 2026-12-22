@@ -436,7 +436,18 @@ class BatchCoverage:
 
 
 def validate_modalities(modalities: Sequence[str]) -> None:
-    """Raise ConfigError unless 2-3 unique non-empty modality names."""
+    """Raise ConfigError unless 2-3 unique, separator-free modality names.
+
+    Names containing ``|`` or ``->`` are rejected up front (T011
+    P2-05): report keys join modality names with those separators
+    (``a|b`` pairwise overlap, ``a->b`` directional coverage), so a
+    name carrying one would make the keys ambiguous or fail schema
+    validation only after the whole pipeline ran. This check runs at
+    run assembly for every name source -- explicit config, CLI
+    ``--modality`` names, and file-derived names (``.h5mu`` modality
+    keys) alike -- because every entry point validates the assembled
+    modality tuple before analysis.
+    """
     if not MIN_MODALITIES <= len(modalities) <= MAX_MODALITIES:
         raise ConfigError(
             f"expected {MIN_MODALITIES}-{MAX_MODALITIES} modalities, got {len(modalities)}",
@@ -447,6 +458,15 @@ def validate_modalities(modalities: Sequence[str]) -> None:
             raise ConfigError(
                 "modality names must be non-empty strings",
                 code="MM_CONFIG_MODALITY_NAME",
+            )
+        if "|" in name or "->" in name:
+            raise ConfigError(
+                f"modality name {name!r} must not contain '|' or '->': "
+                "report keys join modality names with those separators "
+                "(pairwise overlap 'a|b', directional coverage 'a->b'), "
+                "so such a name would make the keys ambiguous; rename "
+                "the modality",
+                code="MM_CONFIG_MODALITY_NAME_SEPARATOR",
             )
     if len(set(modalities)) != len(modalities):
         raise ConfigError(
@@ -495,6 +515,25 @@ def validate_identity_config(config: IdentityConfig, modalities: Sequence[str]) 
                 f"the {OBS_NAMES_FIELD!r} field",
                 code="MM_CONFIG_IDENTITY_OBS_NAMES_REQUIRED",
             )
+    # T011 P2-04: per-modality field mapping is a feature (book
+    # section 3.4), but keys of different arity can never pair, so a
+    # length mismatch is a configuration error, not a silent
+    # "no overlap" result.
+    arities = {
+        modality: len(config.fields_by_modality[modality]) for modality in modalities
+    }
+    if len(set(arities.values())) > 1:
+        detail = ", ".join(
+            f"{modality!r} has {arity} field(s)"
+            for modality, arity in arities.items()
+        )
+        raise ConfigError(
+            "identity field arity must be identical across modalities "
+            f"({detail}); keys built from different numbers of fields "
+            "can never pair -- align the per-modality identity fields "
+            "(including any scope fields)",
+            code="MM_CONFIG_IDENTITY_ARITY_MISMATCH",
+        )
 
 
 def _validate_field_map(

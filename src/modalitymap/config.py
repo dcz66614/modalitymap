@@ -36,7 +36,11 @@ DEFAULT_MODALITIES: tuple[str, ...] = ("rna", "atac", "protein")
 MAIN_SEED = 20261129
 REPORT_SCHEMA_NAME = "modalitymap.report/v1"
 
-#: Shared metadata fields mapped by default (same column name everywhere).
+#: Common shared-metadata field names a caller may pass explicitly to
+#: :func:`default_run_config` via ``shared_fields``. These are NOT
+#: mapped by default (T011 P2-11): same column name does not imply
+#: same semantics (book sections 5.8/11), so only fields the caller
+#: declares are ever compared.
 DEFAULT_SHARED_FIELDS: tuple[str, ...] = ("sample_id", "batch_id", "donor_id")
 
 #: Mandatory report limitation: a structural preflight is not a model
@@ -54,12 +58,22 @@ def default_run_config(
     expectation: Expectation = Expectation.MOSAIC,
     normalization: Normalization = Normalization.EXACT,
     run_id: str = "MM-RUN-001",
+    shared_fields: Sequence[str] = (),
+    strata_field: str | None = None,
 ) -> RunConfig:
     """Build the default run config: obs_names identity, EXACT, aggregate-only.
 
-    The default identity is plain ``obs_names`` with no scope fields;
-    ``batch_id`` is a coverage stratum only and is never folded into the
-    identity key unless the user explicitly configures it.
+    Identity-only by default (T011 P2-11): no shared metadata fields
+    are compared and no coverage stratum is configured, even when
+    every modality happens to carry same-name columns such as
+    ``batch`` or ``cell_type`` -- same name does not imply same
+    semantics (book sections 5.8/11), and a stratum's group labels
+    would land in the default report. Pass ``shared_fields`` (logical
+    names mapped to the same column name in every modality) and/or
+    ``strata_field`` explicitly to opt in. The identity is plain
+    ``obs_names`` with no scope fields; a stratum is never folded
+    into the identity key unless the user explicitly configures it
+    as a scope field.
     """
     modality_tuple = tuple(modalities)
     config = RunConfig(
@@ -71,9 +85,14 @@ def default_run_config(
             expectation=expectation,
         ),
         shared_field_map={
-            logical: {m: logical for m in modality_tuple} for logical in DEFAULT_SHARED_FIELDS
+            logical: {m: logical for m in modality_tuple}
+            for logical in dict.fromkeys(shared_fields)
         },
-        strata_field_map={"batch_id": {m: "batch_id" for m in modality_tuple}},
+        strata_field_map=(
+            {strata_field: {m: strata_field for m in modality_tuple}}
+            if strata_field is not None
+            else {}
+        ),
         include_row_ids=False,
         run_id=run_id,
     )

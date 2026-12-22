@@ -30,7 +30,11 @@ from pathlib import Path
 import mudata  # type: ignore[import-untyped]
 
 from modalitymap.core.types import MAX_MODALITIES, MIN_MODALITIES, InputError, ModalityInput
-from modalitymap.io.anndata_reader import _extract_modality_input, _validate_input_path
+from modalitymap.io.anndata_reader import (
+    _extract_modality_input,
+    _suppress_known_upstream_warnings,
+    _validate_input_path,
+)
 
 __all__ = ["load_h5mu"]
 
@@ -46,28 +50,33 @@ def load_h5mu(path: Path) -> list[ModalityInput]:
     """
     validated = _validate_input_path(path, suffix=".h5mu", label="load_h5mu")
     try:
-        mdata = mudata.read_h5mu(validated, backed="r")
-        try:
-            names = list(mdata.mod.keys())
-            if len(names) < MIN_MODALITIES:
-                raise InputError(
-                    f"load_h5mu: {validated} contains {len(names)} "
-                    f"modalit{'y' if len(names) == 1 else 'ies'}; a single-modality "
-                    f"file cannot be paired (need {MIN_MODALITIES}-{MAX_MODALITIES})",
-                    code="MM_INPUT_MODALITY_COUNT",
-                )
-            if len(names) > MAX_MODALITIES:
-                raise InputError(
-                    f"load_h5mu: {validated} contains {len(names)} modalities; "
-                    f"ModalityMap supports at most {MAX_MODALITIES}",
-                    code="MM_INPUT_MODALITY_COUNT",
-                )
-            results = [
-                _extract_modality_input(mdata.mod[name], name=name, source_path=str(validated))
-                for name in names
-            ]
-        finally:
-            mdata.file.close()
+        with _suppress_known_upstream_warnings():
+            mdata = mudata.read_h5mu(validated, backed="r")
+            try:
+                names = list(mdata.mod.keys())
+                if len(names) < MIN_MODALITIES:
+                    raise InputError(
+                        f"load_h5mu: {validated} contains {len(names)} "
+                        f"modalit{'y' if len(names) == 1 else 'ies'}; a "
+                        f"single-modality file cannot be paired (need "
+                        f"{MIN_MODALITIES}-{MAX_MODALITIES})",
+                        code="MM_INPUT_MODALITY_COUNT",
+                    )
+                if len(names) > MAX_MODALITIES:
+                    raise InputError(
+                        f"load_h5mu: {validated} contains {len(names)} "
+                        f"modalities; ModalityMap supports at most "
+                        f"{MAX_MODALITIES}",
+                        code="MM_INPUT_MODALITY_COUNT",
+                    )
+                results = [
+                    _extract_modality_input(
+                        mdata.mod[name], name=name, source_path=str(validated)
+                    )
+                    for name in names
+                ]
+            finally:
+                mdata.file.close()
     except InputError:
         raise
     except FileNotFoundError as exc:

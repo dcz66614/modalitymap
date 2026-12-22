@@ -70,13 +70,15 @@ def custom_report(
     shared_field_map: dict[str, dict[str, str]] | None = None,
     strata_field_map: dict[str, dict[str, str]] | None = None,
     include_row_ids: bool = False,
+    fields_by_modality: dict[str, list[str]] | None = None,
 ) -> dict[str, Any]:
     modalities = tuple(modality_input.name for modality_input in inputs)
     config = RunConfig(
         modalities=modalities,
         identity=IdentityConfig(
             source=IdentitySource.OBS_NAMES,
-            fields_by_modality={m: ["obs_names"] for m in modalities},
+            fields_by_modality=fields_by_modality
+            or {m: ["obs_names"] for m in modalities},
             normalization=Normalization.EXACT,
             expectation=Expectation.MOSAIC,
         ),
@@ -580,3 +582,107 @@ def test_missing_fraction_null_on_zero_raw_rows() -> None:
     # Tampering the null back to 0.0 is a semantic violation.
     donor["missing_fractions"]["atac"] = 0.0
     _assert_rejected(report, "MM_REPORT_COUNTS_INCONSISTENT")
+
+
+# ---------------------------------------------------------------------------
+# FIX-P060-07: identity-scope diagnostic (P2-15) and no-valid-identities
+# diagnostic (P3-06)
+# ---------------------------------------------------------------------------
+
+
+def _duplicate_barcode_inputs() -> list[ModalityInput]:
+    # BC1 reused across samples s1/s2 in both modalities: without a
+    # scope field every BC1 row collapses duplicate-ambiguous.
+    return [
+        ModalityInput(
+            name=name,
+            source_path=f"synthetic://{name}",
+            obs_names=["BC1", "BC1"],
+            obs=pd.DataFrame({"sample_id": ["s1", "s2"]}),
+        )
+        for name in ("rna", "atac")
+    ]
+
+
+def test_scope_diagnostic_when_duplicates_and_no_scope_field() -> None:
+    report = custom_report(_duplicate_barcode_inputs())
+    assert report["counts"]["duplicate_ambiguous_keys"] == 2
+    assert report["identity"]["scope_fields"] == []
+    scope_lines = [
+        line
+        for line in report["diagnostics"]
+        if "MM_DIAGNOSTIC_IDENTITY_SCOPE" in line
+    ]
+    assert len(scope_lines) == 1
+    assert "scope" in scope_lines[0]
+    assert "sample_id" in scope_lines[0]
+
+
+def test_scope_diagnostic_absent_when_scope_configured() -> None:
+    report = custom_report(
+        _duplicate_barcode_inputs(),
+        fields_by_modality={
+            "rna": ["sample_id", "obs_names"],
+            "atac": ["sample_id", "obs_names"],
+        },
+    )
+    # Scoped keys resolve per sample: no duplicates, both pair.
+    assert report["counts"]["duplicate_ambiguous_keys"] == 0
+    assert report["counts"]["union"] == 2
+    assert not any(
+        "MM_DIAGNOSTIC_IDENTITY_SCOPE" in line
+        for line in report["diagnostics"]
+    )
+
+
+def test_scope_diagnostic_absent_without_duplicates() -> None:
+    inputs = [
+        ModalityInput(
+            name=name,
+            source_path=f"synthetic://{name}",
+            obs_names=["c1", "c2"],
+            obs=pd.DataFrame({"sample_id": ["s1", "s1"]}),
+        )
+        for name in ("rna", "atac")
+    ]
+    report = custom_report(inputs)
+    assert report["counts"]["duplicate_ambiguous_keys"] == 0
+    assert not any(
+        "MM_DIAGNOSTIC_IDENTITY_SCOPE" in line
+        for line in report["diagnostics"]
+    )
+
+
+def test_no_valid_identities_diagnostic_names_modality() -> None:
+    inputs = [
+        ModalityInput(
+            name="rna",
+            source_path="synthetic://rna",
+            obs_names=["c1", "c2"],
+            obs=pd.DataFrame({"batch_id": ["b1", "b1"]}),
+        ),
+        ModalityInput(
+            name="atac",
+            source_path="synthetic://atac",
+            obs_names=["", ""],
+            obs=pd.DataFrame({"batch_id": ["b1", "b1"]}),
+        ),
+    ]
+    report = custom_report(inputs)
+    assert report["counts"]["valid_by_modality"] == {"rna": 2, "atac": 0}
+    lines = [
+        line
+        for line in report["diagnostics"]
+        if "MM_DIAGNOSTIC_NO_VALID_IDENTITIES" in line
+    ]
+    assert len(lines) == 1
+    assert "'atac'" in lines[0]
+    assert "no valid identities" in lines[0]
+
+
+def test_no_valid_identities_diagnostic_absent_when_all_valid() -> None:
+    report, _ = pipeline(preset_mm_a())
+    assert not any(
+        "MM_DIAGNOSTIC_NO_VALID_IDENTITIES" in line
+        for line in report["diagnostics"]
+    )

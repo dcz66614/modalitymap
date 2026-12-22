@@ -456,3 +456,195 @@ def test_benchmark_invalid_modality_count_is_usage_error(modalities: str) -> Non
     assert result.exit_code != 0
     assert "--modalities" in _combined(result)
     assert "Traceback" not in _combined(result)
+
+
+# ---------------------------------------------------------------------------
+# FIX-P060-07: strata warning heuristic (P2-10), modality naming
+# (P2-05), scope diagnostic surfacing (P2-15), upstream warning
+# filtering (P3-04)
+# ---------------------------------------------------------------------------
+
+
+def _write_custom_h5ad(path: Path, obs: pd.DataFrame) -> Path:
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        ad.AnnData(
+            X=np.zeros((len(obs), 2), dtype=np.float32), obs=obs
+        ).write_h5ad(path)
+    return path
+
+
+@pytest.mark.parametrize(
+    "strata_key",
+    ["donor_id", "subject_id", "patient_id", "individual_id", "batch_id"],
+)
+def test_inspect_sensitive_strata_key_warns(
+    tmp_path: Path, strata_key: str
+) -> None:
+    obs = pd.DataFrame(
+        {
+            "donor_id": ["d1", "d1"],
+            "subject_id": ["s1", "s1"],
+            "patient_id": ["p1", "p1"],
+            "individual_id": ["i1", "i1"],
+            "batch_id": ["b1", "b1"],
+        },
+        index=pd.Index(["c1", "c2"]),
+    )
+    first = _write_custom_h5ad(tmp_path / "rna.h5ad", obs)
+    second = _write_custom_h5ad(tmp_path / "atac.h5ad", obs)
+    out = tmp_path / f"run-{strata_key}"
+    result = runner.invoke(
+        app,
+        [
+            "inspect",
+            "--modality",
+            f"rna={first}",
+            "--modality",
+            f"atac={second}",
+            "--strata-key",
+            strata_key,
+            "--out",
+            str(out),
+        ],
+    )
+    assert result.exit_code == 0, _combined(result)
+    assert "warning:" in _stderr(result)
+    assert strata_key in _stderr(result)
+    assert "default report" in _stderr(result)
+    report = _load_report(out)
+    assert report["privacy"]["strata_labels_included"] is True
+
+
+def test_inspect_separator_modality_name_rejected_up_front(
+    tmp_path: Path,
+) -> None:
+    scenario = get_preset("MM-B")
+    paths = _write_scenario_h5ads(scenario, tmp_path)
+    result = runner.invoke(
+        app,
+        [
+            "inspect",
+            "--modality",
+            f"rna|x={paths['rna']}",
+            "--modality",
+            f"atac={paths['atac']}",
+            "--out",
+            str(tmp_path / "run-pipe"),
+        ],
+    )
+    assert result.exit_code != 0
+    assert "MM_CONFIG_MODALITY_NAME_SEPARATOR" in _stderr(result)
+    assert "Traceback" not in _combined(result)
+    assert not (tmp_path / "run-pipe" / "report.json").exists()
+
+
+def test_inspect_h5mu_separator_modality_key_rejected(
+    tmp_path: Path,
+) -> None:
+    # File-derived names (MuData mod keys) hit the same validation at
+    # run assembly, before any report is built.
+    obs = pd.DataFrame({"batch_id": ["b1", "b1"]}, index=pd.Index(["c1", "c2"]))
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        mdata = mudata.MuData(
+            {
+                "rna->x": ad.AnnData(
+                    X=np.zeros((2, 2), dtype=np.float32), obs=obs
+                ),
+                "atac": ad.AnnData(
+                    X=np.zeros((2, 2), dtype=np.float32), obs=obs
+                ),
+            }
+        )
+        h5mu = tmp_path / "arrow.h5mu"
+        mdata.write(h5mu)
+    result = runner.invoke(
+        app,
+        ["inspect", str(h5mu), "--out", str(tmp_path / "run-arrow")],
+    )
+    assert result.exit_code != 0
+    assert "MM_CONFIG_MODALITY_NAME_SEPARATOR" in _stderr(result)
+    assert "Traceback" not in _combined(result)
+    assert not (tmp_path / "run-arrow" / "report.json").exists()
+
+
+def test_inspect_scope_diagnostic_in_summary_and_report(
+    tmp_path: Path,
+) -> None:
+    # Barcode BC1 reused across samples in both modalities, no
+    # --scope-key: summary and report must prompt a scope check.
+    obs = pd.DataFrame(
+        {"sample_id": ["s1", "s2"]}, index=pd.Index(["BC1", "BC1"])
+    )
+    first = _write_custom_h5ad(tmp_path / "rna.h5ad", obs)
+    second = _write_custom_h5ad(tmp_path / "atac.h5ad", obs)
+    out = tmp_path / "run-scope"
+    result = runner.invoke(
+        app,
+        [
+            "inspect",
+            "--modality",
+            f"rna={first}",
+            "--modality",
+            f"atac={second}",
+            "--out",
+            str(out),
+        ],
+    )
+    assert result.exit_code == 0, _combined(result)
+    assert "diagnostics:" in result.output
+    assert "MM_DIAGNOSTIC_IDENTITY_SCOPE" in result.output
+    assert "scope" in result.output
+    report = _load_report(out)
+    assert any(
+        "MM_DIAGNOSTIC_IDENTITY_SCOPE" in line
+        for line in report["diagnostics"]
+    )
+
+
+def test_inspect_h5mu_emits_no_upstream_warnings(tmp_path: Path) -> None:
+    h5mu = _write_h5mu(get_preset("MM-B"), tmp_path / "sample.h5mu")
+    out = tmp_path / "run-quiet"
+    result = runner.invoke(
+        app, ["inspect", str(h5mu), "--out", str(out)]
+    )
+    assert result.exit_code == 0, _combined(result)
+    stderr = _stderr(result)
+    for noise in (
+        "FutureWarning",
+        "UserWarning",
+        "obs_names_make_unique",
+        ".update() will not pull",
+        "Cannot join columns",
+    ):
+        assert noise not in stderr
+
+
+def test_backed_reads_filter_known_upstream_warnings(
+    tmp_path: Path,
+) -> None:
+    from modalitymap.io import load_h5ad_inputs, load_h5mu
+
+    h5mu = _write_h5mu(get_preset("MM-B"), tmp_path / "sample.h5mu")
+    duplicate_obs = pd.DataFrame(
+        {"batch_id": ["b1", "b1"]}, index=pd.Index(["BC1", "BC1"])
+    )
+    duplicate = _write_custom_h5ad(tmp_path / "dup.h5ad", duplicate_obs)
+    ok_obs = pd.DataFrame(
+        {"batch_id": ["b1", "b1"]}, index=pd.Index(["c1", "c2"])
+    )
+    ok = _write_custom_h5ad(tmp_path / "ok.h5ad", ok_obs)
+
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        load_h5mu(h5mu)
+        load_h5ad_inputs({"rna": duplicate, "atac": ok})
+    messages = [str(warning.message) for warning in caught]
+    for noise in (
+        "obs_names_make_unique",
+        ".update() will not pull",
+        "Cannot join columns",
+        "inplace keyword in DataFrame.drop",
+    ):
+        assert not any(noise in message for message in messages), messages

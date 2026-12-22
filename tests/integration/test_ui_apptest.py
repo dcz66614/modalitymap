@@ -20,7 +20,7 @@ import pandas as pd
 import pytest
 from streamlit.testing.v1 import AppTest
 
-from modalitymap.ui.components import escape_markdown
+from modalitymap.ui.components import _joined, escape_markdown
 
 APP_PATH = (
     Path(__file__).resolve().parents[2]
@@ -234,3 +234,9 @@ def test_markdown_image_names_render_inert(tmp_path: Path) -> None:
         escape_markdown(hostile_modality) in text for text in rendered
     )
     assert any(escape_markdown(hostile_field) in text for text in rendered)
+
+
+def test_joined_null_fraction_renders_na_not_none() -> None:
+    # FIX-P060-07: a null missing fraction (zero raw rows) displays
+    # as n/a in the metadata audit table, never "atac=None".
+    assert _joined({"rna": 0.5, "atac": None}) == "atac=n/a; rna=50.0%"

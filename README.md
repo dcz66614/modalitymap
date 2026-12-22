@@ -47,7 +47,14 @@ repeatable `--id-field` for `obs_columns`), repeatable `--scope-key`,
 `--normalization exact|trim`, `--strata-key batch_id`, repeatable
 `--shared-field donor_id` (only declared shared fields are compared),
 `--run-id TEXT`, and `--include-row-ids` (see Privacy below).
-`--out DIR` is required.
+`--out DIR` is required. Modality names (from `--modality` or the
+`.h5mu` file's modality keys) must not contain `|` or `->` — report
+keys join modality names with those separators, so such names are
+rejected up front; rename the modality. Nothing is compared or
+stratified by default: the CLI, UI, and the library
+`default_run_config()` map no shared fields and no strata unless you
+declare them explicitly, even when same-name columns exist in every
+modality.
 
 Run a fixed synthetic preset (`MM-A` … `MM-H`):
 

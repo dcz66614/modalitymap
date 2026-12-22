@@ -36,7 +36,9 @@ returned. IO-specific codes (all prefixed ``MM_INPUT_``):
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+import warnings
+from collections.abc import Iterator, Mapping
+from contextlib import contextmanager
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -48,6 +50,46 @@ if TYPE_CHECKING:
     from anndata import AnnData
 
 __all__ = ["load_h5ad_inputs"]
+
+#: Known upstream warnings emitted by anndata/mudata (and pandas via
+#: mudata) during backed reads, matched by exact category + message
+#: pattern (T011 P3-04). Each is noise for this product: duplicate
+#: obs_names are a finding we report, never something to "fix" with
+#: ``obs_names_make_unique``; the mudata ``.update()``/join notices
+#: concern global obs/var pulling we never use. Anything not listed
+#: here still propagates -- this is not a blanket suppression.
+_KNOWN_UPSTREAM_WARNINGS: tuple[tuple[type[Warning], str], ...] = (
+    (
+        UserWarning,
+        r"Observation names are not unique\. To make them unique, "
+        r"call `\.obs_names_make_unique`\.",
+    ),
+    (
+        FutureWarning,
+        r"From 0\.4 \.update\(\) will not pull obs/var columns from "
+        r"individual modalities by default anymore\.",
+    ),
+    (
+        UserWarning,
+        r"Cannot join columns with the same name because var_names "
+        r"are intersecting\.",
+    ),
+    (
+        # pandas.errors.Pandas4Warning (a DeprecationWarning) raised
+        # from mudata's internal DataFrame.drop call.
+        DeprecationWarning,
+        r"The inplace keyword in DataFrame\.drop is deprecated",
+    ),
+)
+
+
+@contextmanager
+def _suppress_known_upstream_warnings() -> Iterator[None]:
+    """Ignore only the known upstream warnings above, scoped to a read."""
+    with warnings.catch_warnings():
+        for category, message in _KNOWN_UPSTREAM_WARNINGS:
+            warnings.filterwarnings("ignore", message=message, category=category)
+        yield
 
 
 def _validate_modality_names(names: list[str], *, source: str) -> None:
@@ -105,11 +147,14 @@ def _extract_modality_input(adata: AnnData, *, name: str, source_path: str) -> M
 def _read_one_h5ad(name: str, raw_path: Path | str) -> ModalityInput:
     path = _validate_input_path(raw_path, suffix=".h5ad", label=f"modality {name!r}")
     try:
-        adata = ad.read_h5ad(path, backed="r")
-        try:
-            result = _extract_modality_input(adata, name=name, source_path=str(path))
-        finally:
-            adata.file.close()
+        with _suppress_known_upstream_warnings():
+            adata = ad.read_h5ad(path, backed="r")
+            try:
+                result = _extract_modality_input(
+                    adata, name=name, source_path=str(path)
+                )
+            finally:
+                adata.file.close()
     except InputError:
         raise
     except FileNotFoundError as exc:
