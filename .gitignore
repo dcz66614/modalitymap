@@ -24,9 +24,10 @@ htmlcov/
 # uv / packaging
 # uv.lock is tracked on purpose (reproducibility); do not ignore it.
 
-# Streamlit
+# Streamlit (config.toml is tracked on purpose: loopback + no usage stats)
 .streamlit/secrets.toml
-.streamlit/
+.streamlit/*
+!.streamlit/config.toml
 
 # Local outputs and reports (regenerable)
 outputs/

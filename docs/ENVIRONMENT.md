@@ -1,11 +1,30 @@
-# P060 ModalityMap — Environment inventory (T001)
+# P060 ModalityMap — Environment inventory
 
 Recorded by the T001 construction worker on 2026-12-21 (GMT), following
-IMPLEMENTATION_PLAN.md §1.1 and PROJECT_BOOK.md §9. This file is the
-reproducibility record for the locked environment; later tasks must not
-upgrade major versions without approval (book §9.2).
+IMPLEMENTATION_PLAN.md §1.1 and PROJECT_BOOK.md §9, and refreshed at the
+T012 v1.0.0 freeze (2026-12-22). This file is the reproducibility
+record for the locked environment; later tasks must not upgrade major
+versions without approval (book §9.2). Sections labelled T001 are the
+historical inventory; the freeze state is summarised first.
 
-## Machine and operating system
+## Freeze state (T012, v1.0.0)
+
+- Package version `1.0.0` (`pyproject.toml` == `modalitymap.__version__`);
+  report schema `modalitymap.report/v1`.
+- `uv.lock`: 77 packages, 170,046 bytes, SHA-256
+  `a8cfad31a6280147a9bc6d18ddcf7659ccfb162fc3751bfd69d023ed7662a6ce`
+  (the only lock change since T001 is the project version
+  0.1.0 → 1.0.0; every dependency version is unchanged).
+- Python `>=3.12,<3.13`, proven on CPython 3.12.3, Ubuntu 24.04.5 LTS,
+  Linux x86_64, 4 CPUs. `WINDOWS_NOT_TESTED`: no Windows run has been
+  performed at any point; the Windows-only `colorama` lock entry is
+  present for dependency completeness only.
+- Dependency licenses are inventoried in `THIRD_PARTY_NOTICES.md`
+  (not all MIT).
+- Exact reproduction commands and expected outputs:
+  `docs/HOW_TO_REPRODUCE.md`.
+
+## Machine and operating system (T001 inventory)
 
 | Item | Value |
 |---|---|
@@ -45,10 +64,12 @@ run (plan §1.1, §11.1).
 ## Locked dependencies
 
 Resolution: `uv lock` resolved 77 packages; `uv sync --frozen` installed
-76 packages plus the editable `modalitymap 0.1.0` project (77 total in
+76 packages plus the editable `modalitymap` project (0.1.0 at T001,
+1.0.0 at the T012 freeze; 77 total in
 the environment listing).
 
-- `uv.lock` SHA-256: `9ebbf68bb58211d52d86a336726bef9684abfb7dd070c95410749cb40675387f`
+- `uv.lock` SHA-256 at T001: `9ebbf68bb58211d52d86a336726bef9684abfb7dd070c95410749cb40675387f`
+  (superseded at freeze by `a8cfad31…`, see Freeze state above)
 - `uv.lock` size: 170,046 bytes
 
 Runtime dependencies (declared ranges from book §9.2; resolved versions
@@ -92,11 +113,11 @@ found there goes through an approved fix task, not a silent re-lock.
 - **No scvi-tools, no PyTorch, no Scanpy, no GPU dependencies.** Verified
   absent from `uv.lock` (book §9.1, plan §4.1). ModalityMap reads only
   `obs_names` / `.obs` metadata and never runs a model.
-- **Console script declared with a stub.** `modalitymap =
-  modalitymap.cli:main` is declared in `pyproject.toml`, backed by the
-  T001 stub `src/modalitymap/cli.py` (prints help, exits 0; no business
-  logic). T008 replaces the stub with the real CLI. `python -m
-  modalitymap --help` works through `__main__.py` delegating to the stub.
+- **Console script.** `modalitymap = modalitymap.cli:main` is declared
+  in `pyproject.toml` (a stub at T001; the real CLI with
+  inspect/demo/benchmark/validate-report landed in T008).
+  `python -m modalitymap --help` works through `__main__.py`
+  delegating to the same entry point.
 - **Build backend:** hatchling, src layout (`src/modalitymap`).
 - **Python pin:** `>=3.12,<3.13` matches the VM-proven 3.12.3; widening
   to 3.13 requires a re-lock and re-test, not an edit in passing.
@@ -114,15 +135,15 @@ uv run python -m modalitymap --help
 
 `uv sync --frozen` installs exactly the locked versions into `.venv`
 without re-resolving. Runtime is local and CPU-only: no GPU, no LLM, no
-paid API, no telemetry (Streamlit will bind `127.0.0.1` when the UI
-arrives in T009).
+paid API, no telemetry (the Streamlit UI binds `127.0.0.1` with usage
+stats off; see README "Local UI").
 
 ## T001 acceptance evidence (2026-12-21)
 
 | Command | Exit code | Result |
 |---|---:|---|
 | `uv lock` | 0 | Resolved 77 packages |
-| `uv sync --frozen` | 0 | Installed 76 packages + modalitymap 0.1.0 |
+| `uv sync --frozen` | 0 | Installed 76 packages + modalitymap (0.1.0 then) |
 | import smoke (`anndata,mudata,pandas,numpy,streamlit,plotly,typer,jsonschema`) | 0 | `imports ok`, versions as tabled above |
 | `uv run ruff check .` | 0 | All checks passed |
 | `uv run python -m modalitymap --help` | 0 | Stub help printed |

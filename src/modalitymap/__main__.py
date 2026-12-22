@@ -1,4 +1,4 @@
-"""Allow ``python -m modalitymap``; delegates to the CLI stub (T001)."""
+"""Allow ``python -m modalitymap``; delegates to the CLI entry point."""
 
 from modalitymap.cli import main
 

@@ -76,10 +76,12 @@ counts arithmetic (union/intersection/pattern sums, per-modality
 valid ≤ raw, pairwise overlap ≤ min(valid), retention and coverage
 fractions consistent with the counts), row accounting
 (classified + unaccounted = input = raw observations, unaccounted
-= 0), modality-set consistency (every modality named in pairwise,
-batch, metadata, diagnostics and `fields_by_modality` sections
-exists in `modalities`, and per-modality sections cover exactly
-that set), privacy consistency (flags false ⇒ no conflict examples;
+= 0), modality-set consistency (every modality named in the
+pairwise, batch-coverage, metadata-audit and `fields_by_modality`
+sections exists in `modalities`, and per-modality sections cover
+exactly that set; `diagnostics` entries are free-text strings and
+are required to be present, but their text is not parsed for
+modality names), privacy consistency (flags false ⇒ no conflict examples;
 `strata_labels_included` true iff batch labels are present), and
 presence of the mandatory preflight-only / not-a-model-registration
 limitation notice. The CLI `validate-report` loader rejects
@@ -105,3 +107,13 @@ last-key-wins.
   examples and the 1,000-scenario/property reports validate
   unchanged), so `build_report` still fails closed on its own
   output rather than emitting a report its validator rejects.
+- Scope limit (wording aligned at T012 freeze, T011R finding N3):
+  `validate-report` is an internal-consistency check, not an
+  authenticity check — reports carry no signature. It does not
+  parse `diagnostics` free text, does not recompute every derived
+  counter from first principles (for example a hand-edited
+  `value_conflict_count` or `family_drift` flag that stays
+  arithmetically plausible can pass), and does not forbid extra
+  limitation strings alongside the mandatory notice. A passing
+  report is self-consistent; it is not thereby proven to be the
+  output of a real run.

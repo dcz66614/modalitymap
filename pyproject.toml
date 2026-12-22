@@ -4,9 +4,9 @@ build-backend = "hatchling.build"
 
 [project]
 name = "modalitymap"
-version = "0.1.0"
+version = "1.0.0"
 description = "ModalityMap — multi-omics cell identity pairing preflight checker (P060)"
-readme = { text = "ModalityMap (P060) — see docs/ENVIRONMENT.md and the frozen project book. Full README arrives with later factory tasks.", content-type = "text/plain" }
+readme = "README.md"
 requires-python = ">=3.12,<3.13"
 license = { text = "MIT" }
 authors = [{ name = "Chengze Du" }]
