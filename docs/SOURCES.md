@@ -71,7 +71,25 @@ and none is in the repository, the evidence, or the screenshots.
 8. MuData `read_h5mu`,
    https://mudata.scverse.org/latest/generated/mudata.read_h5mu.html
 9. Scanpy issue #4384, https://github.com/scverse/scanpy/issues/4384
+   — verified live 2026-12-22: "Multi-column `groupby` crashes on
+   non-string observations in dotplot/matrixplot/heatmap" (published
+   2026-09-28). Passing several `groupby` keys raised `TypeError`
+   when any key was an integer-categorical or plain numeric `.obs`
+   column, because the multi-key path joined values with `"_".join`
+   and assumed categorical columns; single-key `groupby` handled the
+   same columns. It is an example of non-string observation fields
+   causing type friction in a downstream tool, not evidence about
+   current Scanpy behaviour.
 10. Scanpy PR #4385, https://github.com/scverse/scanpy/pull/4385
+    — verified live 2026-12-22: the fix for #4384 (values converted
+    with `astype(str)`, levels from `np.unique`/`pd.unique` for
+    non-categorical columns). Scanpy's release notes list it under
+    1.12.6 (2026-11-05): multi-column `groupby` in `dotplot()`,
+    `matrixplot()`, `stacked_violin()`, `tracksplot()` and
+    `heatmap()` accepts integer-categorical and numeric observation
+    columns instead of raising `TypeError`. ModalityMap does not
+    repair Scanpy and makes no claim that current Scanpy still has
+    this problem.
 11. AnnData GitHub, https://github.com/scverse/anndata
 12. MuData GitHub, https://github.com/scverse/mudata
 13. scvi-tools GitHub, https://github.com/scverse/scvi-tools
@@ -81,3 +99,37 @@ These references motivate the preflight problem (identity pairing
 before integration) and the backed read-only I/O approach. Citing
 MultiVI/scvi-tools does not imply compatibility certification:
 ModalityMap does not run, register, or validate any model.
+
+## Prior art added after final review R1 (verified 2026-12-22)
+
+- **Bioconductor MultiAssayExperiment** (Ramos et al., 2017),
+  vignettes:
+  https://www.bioconductor.org/packages/release/bioc/vignettes/MultiAssayExperiment/inst/doc/MultiAssayExperiment.html
+  and
+  https://www.bioconductor.org/packages/release/bioc/vignettes/MultiAssayExperiment/inst/doc/QuickStartMultiAssay.html
+  MultiAssayExperiment is an R/Bioconductor container for
+  multi-omics experiments: an `ExperimentList` of assay datasets, a
+  single primary `colData` table (one row per biological unit), and
+  a `sampleMap` relating every assay column to exactly one `colData`
+  row, which permits missing and replicate observations per assay.
+  Its `prepMultiAssay` helper diagnoses common construction
+  problems (mismatched names, orphaned assay columns, dropped
+  entries) before the object is built, and `upsetSamples` plots
+  per-assay sample overlap. Positioning vs ModalityMap:
+  MultiAssayExperiment is a container that owns the assay data and
+  the unit-level metadata in one `colData`, with identity resolved
+  through the declared `sampleMap`. ModalityMap is a Python auditor
+  that owns no data: it opens backed `.h5mu`/`.h5ad` files
+  read-only, never reads `X`, and cross-checks the per-modality
+  `obs_names`/`.obs` tables against each other — membership
+  patterns, duplicate identities isolated fail-closed (never
+  auto-uniquified or mapped to a primary row), missing identities,
+  and declared shared-field dtype/value conflicts — emitting an
+  aggregate report before the data enters an integration pipeline.
+  The two overlap in purpose (making cross-assay identity structure
+  explicit, including overlap summaries) and differ in ecosystem,
+  data ownership, and where metadata lives (one `colData` vs
+  per-modality `.obs` tables that can disagree). No priority claim
+  is made: cross-assay identity bookkeeping long predates this
+  project, and MultiAssayExperiment is cited as established prior
+  art for it.

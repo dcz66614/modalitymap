@@ -140,5 +140,5 @@ uv run mypy src/modalitymap    # exit 0; Success, 24 source files
 uv run pytest -q               # exit 0; 348 passed, 90 warnings, 97.36 s
 uv run python scripts/verify_release.py build    # exit 0 (see release/)
 uv run python scripts/verify_release.py verify   # exit 0; PASS
-sha256sum -c release/SHA256SUMS                  # exit 0; all OK
+sha256sum -c release/SHA256SUMS.txt                 # exit 0; all OK
 ```

@@ -116,12 +116,26 @@ workaround for per-modality column-name mapping.
 uv run modalitymap benchmark --cells 10000 --modalities 3 --repeat 20 --seed 20261129
 ```
 
-Expected: JSON with `"union_identities": 10000` (24,449 raw rows,
-intersection 5,963, unaccounted 0) and P95 well under the 3 s gate.
-Freeze run (`evidence/benchmark_10k.json`, same parameters via
-`scripts/benchmark_pairing.py --out evidence/benchmark_10k.json`):
-median 0.747 s, P95 0.794 s, max 0.940 s. Your absolute numbers will
-differ with hardware/load; the table shape and counts are exact.
+Expected: one JSON object with exactly the fields `cells`,
+`modalities`, `repeat`, `seed`, `median_s`, `p95_s`, `max_s`,
+`python_version` and `platform`, with `p95_s` well under the 3 s
+gate. The CLI benchmark is a timing check only; it does not emit
+table-shape or row-accounting fields.
+
+The rich Q04 evidence record (union identities, raw rows,
+intersection, unaccounted rows, `uv.lock` SHA-256, git HEAD and the
+3 s budget verdict) comes from the evidence script, same parameters:
+
+```bash
+uv run python scripts/benchmark_pairing.py --cells 10000 \
+  --modalities 3 --repeat 20 --seed 20261129 \
+  --out evidence/benchmark_10k.json
+```
+
+Freeze run (`evidence/benchmark_10k.json`): `union_identities`
+10,000, 24,449 raw rows, intersection 5,963, unaccounted 0; median
+0.747 s, P95 0.794 s, max 0.940 s. Your absolute timings will differ
+with hardware/load; the table shape and counts are exact.
 
 ## 7. 1,000-scenario evidence (Q01/Q02/Q03/Q09)
 
@@ -156,13 +170,13 @@ directory.
 ```bash
 uv run python scripts/verify_release.py build
 uv run python scripts/verify_release.py verify
-sha256sum -c release/SHA256SUMS
+sha256sum -c release/SHA256SUMS.txt
 ```
 
 Expected: `build` writes `release/modalitymap-1.0.0-source.zip`
 (every git-tracked file, sorted entries, fixed timestamps),
 `release/MANIFEST.json`, `release/source_manifest.csv` and
-`release/SHA256SUMS`; `verify` prints
+`release/SHA256SUMS.txt`; `verify` prints
 `verify_release: PASS (version 1.0.0, N tracked files, 77 lock
 packages in notices)` and `sha256sum -c` reports `OK` for each entry.
 Tampering with any bundled file, the manifest, or the zip makes
