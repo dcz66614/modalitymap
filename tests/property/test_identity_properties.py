@@ -95,6 +95,34 @@ _FIELD_SETS: list[tuple[IdentitySource, list[str]]] = [
 ]
 
 
+def _categorical_would_collide(values: Sequence[object]) -> bool:
+    """True when pd.Categorical(values) can raise "categories must be unique".
+
+    ``date``, ``datetime`` and ``np.datetime64`` values for the same
+    instant are distinct pool entries, but pandas coerces them to one
+    Timestamp category while factorizing a mixed column, which can
+    produce duplicate categories and raise during generation
+    (FIX-P060-03). Such columns are generated unwrapped instead; the
+    values themselves (and the pool's type coverage) are unchanged,
+    and single-representation date/datetime columns still exercise
+    the categorical path.
+    """
+    representations: dict[pd.Timestamp, set[str]] = {}
+    for value in values:
+        if isinstance(value, datetime):  # before date: subclass
+            tag = "datetime"
+        elif isinstance(value, date):
+            tag = "date"
+        elif isinstance(value, np.datetime64):
+            if np.isnat(value):
+                continue
+            tag = "np.datetime64"
+        else:
+            continue
+        representations.setdefault(pd.Timestamp(value), set()).add(tag)
+    return any(len(tags) > 1 for tags in representations.values())
+
+
 @st.composite
 def modality_tables(draw: st.DrawFn) -> tuple[list[ModalityInput], IdentityConfig]:
     source, fields = draw(st.sampled_from(_FIELD_SETS))
@@ -125,7 +153,7 @@ def modality_tables(draw: st.DrawFn) -> tuple[list[ModalityInput], IdentityConfi
                 columns[field_name].append(by_field[field_name])
         frame_data: dict[str, object] = {}
         for field_name, values in columns.items():
-            if categorical:
+            if categorical and not _categorical_would_collide(values):
                 frame_data[field_name] = pd.Categorical(values)
             else:
                 frame_data[field_name] = values
