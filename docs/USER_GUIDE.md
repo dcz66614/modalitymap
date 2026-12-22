@@ -192,6 +192,13 @@ anomalies, retention preview), the limitations notice, and downloads
 of the same export bundle the CLI writes. Row-level export is off by
 default behind an explicit checkbox with a privacy warning.
 
+Before you click **Run preflight**, the page shows a structure
+inspection of the selected input: per-modality `n_obs`, `n_vars`
+(shape metadata only; `X` is never read), `obs_names` unique count
+with duplicate presence flagged, and every `.obs` column with its
+dtype. It refreshes when the selected preset or file paths change;
+no preflight computation happens until Run is clicked.
+
 UI limitation: the UI identity is always `obs_names` plus optional
 same-name scope columns. It has **no `obs_columns` identity mode** —
 if your identity lives in obs columns, use the CLI

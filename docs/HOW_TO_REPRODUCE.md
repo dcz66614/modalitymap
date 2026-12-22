@@ -160,10 +160,19 @@ uv run streamlit run src/modalitymap/ui/app.py \
 ```
 
 Then open the printed loopback URL, pick a demo preset (default
-MM-B), and click **Run preflight**. Expected for MM-B: union 8,
+MM-B), check the pre-run structure inspection (per-modality
+`n_obs`/`n_vars`, `obs_names` uniqueness, `.obs` columns/dtypes),
+and click **Run preflight**. Expected for MM-B: union 8,
 intersection 2 across rna/atac/protein, with views A–E populated.
 Keep the flags (loopback bind, usage stats off) from any working
 directory.
+
+Browser network evidence (Q07/Q08): `scripts/check_ui_network.py`
+drives this UI with Playwright Chromium and asserts every request
+host is loopback, writing `evidence/ui_network_requests.json`.
+Playwright is not a project dependency; run it from a throwaway
+venv as documented in the script header. Freeze-adjacent capture
+(2026-12-22): 80 requests, all loopback, 0 external.
 
 ## 9. Release bundle build + verify
 

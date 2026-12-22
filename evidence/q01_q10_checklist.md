@@ -23,10 +23,10 @@ Environment: Linux-7.0.0-58-generic-x86_64-with-glibc2.39, 4 CPUs,
 | Q04 | 10,000 union identities, 3 modalities, core P95 ≤ 3 s (20 repeats, I/O excluded) | `uv run python scripts/benchmark_pairing.py --cells 10000 --modalities 3 --repeat 20 --seed 20261129 --out evidence/benchmark_10k.json` | PASS — exit 0; median 0.747 s, P95 0.794 s, max 0.940 s (nearest-rank P95; union exactly 10,000, 24,449 raw rows, intersection 5,963, unaccounted 0; loadavg ~2.1/3.1/3.4 on the shared VM) |
 | Q05 | `.h5ad` / `.h5mu` backed read-only fixtures pass | `uv run pytest tests/integration/test_io_backed.py tests/e2e/test_cli_e2e.py -q` (in full suite) | PASS — backed `read_h5ad`/`read_h5mu(backed="r")` fixtures, X not materialized (backed dataset checks), subprocess `inspect` exit 0 on written `.h5mu` and 3×`.h5ad`, counts match preset truth |
 | Q06 | input SHA-256 unchanged | same tests (hash before/after every input file) | PASS — `.h5mu` and all `.h5ad` input hashes identical after inspect; handles closed (overwrite/delete after load) |
-| Q07 | no outbound requests; default report has no raw IDs | `uv run pytest tests/integration/test_offline_privacy.py -q` (in full suite) | PASS within stated scope — see honest-scope note below |
-| Q08 | core preflight + report rendering offline | same socket-block tests + `tests/unit/test_charts.py::test_ui_sources_are_offline` | PASS within stated scope — see honest-scope note below |
+| Q07 | no outbound requests; default report has no raw IDs | `uv run pytest tests/integration/test_offline_privacy.py -q` (in full suite); FIX-R1: `scripts/check_ui_network.py` (Playwright, throwaway venv) | PASS within stated scope — socket-block/redaction tests plus FIX-R1 browser capture: 80 requests, all loopback, 0 external, 1 loopback websocket (`evidence/ui_network_requests.json`); see honest-scope note below |
+| Q08 | core preflight + report rendering offline | same socket-block tests + `tests/unit/test_charts.py::test_ui_sources_are_offline`; FIX-R1: `scripts/check_ui_network.py` | PASS within stated scope — as Q07; the capture exercised page load, pre-run structure inspection, Run preflight (MM-B) and tabs B/D in a real browser with zero external requests; see honest-scope note below |
 | Q09 | synthetic type/value conflicts all located | scenario run (metadata truth comparison) + MM-F demo/inspect E2E | PASS — per-field conflict/missingness/type-family counts equal truth in all 1,000 scenarios (286 value conflicts, 80 missingness differences); MM-F located exactly |
-| Q10 | MM-A…MM-H runnable end-to-end from CLI/UI | `uv run pytest tests/e2e/test_cli_e2e.py tests/integration/test_ui_apptest.py -q` (in full suite); screenshots in `evidence/screenshots/` | PASS (CLI+UI tests) — all 8 presets exit 0 via subprocess demo + `validate-report`, counts/pairwise/patterns equal preset truth; UI AppTest MM-B run matches preset truth. Screenshots: 3 real UI captures (below) |
+| Q10 | MM-A…MM-H runnable end-to-end from CLI/UI | `uv run pytest tests/e2e/test_cli_e2e.py tests/integration/test_ui_apptest.py -q` (in full suite); screenshots in `evidence/screenshots/` | PASS (CLI+UI tests) — all 8 presets exit 0 via subprocess demo + `validate-report`, counts/pairwise/patterns equal preset truth; UI AppTest MM-B run matches preset truth. FIX-R1: AppTest now runs all 8 presets MM-A…MM-H through the UI, headline counts (union/intersection/complete/partial/modality-only/duplicates/missing/raw) equal preset truth per preset. Screenshots: 3 real UI captures (below) |
 
 ## Honest scope: Q07 / Q08 (book wording vs what was tested)
 
@@ -54,14 +54,31 @@ freeze, precisely:
   declared (disclosed by `privacy.strata_labels_included`), and
   row-level output behind `--include-row-ids` contains IDs by
   explicit opt-in.
-- **UI offline evidence is source-level + AppTest, not a monitored
-  browser session.** `test_ui_sources_are_offline` AST-checks `ui/`
-  for external URLs and network imports; the documented launch
-  command binds `127.0.0.1` with usage stats off, and user-controlled
-  names are markdown/HTML-escaped so a hostile modality name cannot
-  trigger an external image/link request (regression-tested).
-  Streamlit's own loopback server traffic is local by construction
-  and was not packet-monitored.
+- **UI offline evidence at freeze was source-level + AppTest, not a
+  monitored browser session.** `test_ui_sources_are_offline`
+  AST-checks `ui/` for external URLs and network imports; the
+  documented launch command binds `127.0.0.1` with usage stats off,
+  and user-controlled names are markdown/HTML-escaped so a hostile
+  modality name cannot trigger an external image/link request
+  (regression-tested). Streamlit's own loopback server traffic is
+  local by construction and was not packet-monitored.
+- **FIX-R1 addendum (2026-12-22): monitored browser session added.**
+  `scripts/check_ui_network.py` launches the real Streamlit UI on
+  `127.0.0.1` (usage stats off, `.streamlit/config.toml` agrees) and
+  drives it with Playwright 1.66.1 / Chromium headless shell
+  161.0.8219.4 from a throwaway venv (not a project dependency),
+  recording every `page.on("request")` and websocket. Exercised:
+  page load with demo preset MM-B, pre-run structure inspection
+  render, **Run preflight** click with overview render, tabs B and
+  D. Result (`evidence/ui_network_requests.json`, full URL list,
+  timestamp and git HEAD inside): 80 requests, all 80 loopback
+  (Streamlit static assets including fonts are served from
+  loopback), 0 external, 1 websocket to
+  `ws://127.0.0.1:<port>/_stcore/stream`. Scope limits: one browser,
+  one preset flow, demo data; local-file mode and download clicks
+  were not exercised in the browser, and this is request-level
+  capture, not OS packet monitoring. The socket-monkeypatch and AST
+  evidence above remains the core/CLI/export proof.
 
 Within that scope Q07/Q08 pass; no stronger network claim is made.
 

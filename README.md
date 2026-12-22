@@ -119,7 +119,10 @@ The flags bind the server to loopback only and turn Streamlit usage
 stats off. The repository's `.streamlit/config.toml` sets the same
 values, but Streamlit only picks that file up when launched from the
 repository root; the flags make the command safe from any working
-directory, so keep them.
+directory, so keep them. After input selection and before **Run
+preflight**, the page shows a structure inspection (per-modality
+`n_obs`/`n_vars`, `obs_names` uniqueness, `.obs` columns with
+dtypes) read through the backed readers without touching `X`.
 
 ## Privacy and limitations
 

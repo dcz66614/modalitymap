@@ -1,0 +1,506 @@
+{
+  "all_loopback": true,
+  "base_url": "http://127.0.0.1:53297",
+  "browser_version": "161.0.8219.4",
+  "captured_at_utc": "2026-12-22T02:13:57.692710+00:00",
+  "exercised": [
+    "page load (demo preset MM-B default)",
+    "pre-run structure inspection rendered",
+    "Run preflight clicked; overview rendered",
+    "tab B (membership patterns) opened",
+    "tab D (anomalies) opened"
+  ],
+  "external_requests": [],
+  "external_websockets": [],
+  "git_head": "703b0536568afc7a59aa0539a0faf96ffe69b151",
+  "loopback_request_count": 80,
+  "method": "Playwright Chromium page.on('request') + page.on('websocket') against the real Streamlit UI bound to 127.0.0.1 with --browser.gatherUsageStats false; browser launched with --no-proxy-server so loopback is direct (request events fire regardless of proxy configuration)",
+  "non_network_request_count": 0,
+  "request_count": 80,
+  "requests": [
+    {
+      "classification": "loopback",
+      "method": "GET",
+      "resource_type": "document",
+      "url": "http://127.0.0.1:53297/"
+    },
+    {
+      "classification": "loopback",
+      "method": "GET",
+      "resource_type": "font",
+      "url": "http://127.0.0.1:53297/static/media/SourceSansVF-Upright.ttf.BsWL4Kly.woff2"
+    },
+    {
+      "classification": "loopback",
+      "method": "GET",
+      "resource_type": "script",
+      "url": "http://127.0.0.1:53297/static/js/index.Cf43AZAx.js"
+    },
+    {
+      "classification": "loopback",
+      "method": "GET",
+      "resource_type": "script",
+      "url": "http://127.0.0.1:53297/static/js/rolldown-runtime.DJdMvP4l.js"
+    },
+    {
+      "classification": "loopback",
+      "method": "GET",
+      "resource_type": "stylesheet",
+      "url": "http://127.0.0.1:53297/static/css/index.C1JORDN2.css"
+    },
+    {
+      "classification": "loopback",
+      "method": "GET",
+      "resource_type": "font",
+      "url": "http://127.0.0.1:53297/static/media/MaterialSymbols-Rounded.nEdyypZU.woff2"
+    },
+    {
+      "classification": "loopback",
+      "method": "GET",
+      "resource_type": "fetch",
+      "url": "http://127.0.0.1:53297/_stcore/health"
+    },
+    {
+      "classification": "loopback",
+      "method": "GET",
+      "resource_type": "fetch",
+      "url": "http://127.0.0.1:53297/_stcore/host-config"
+    },
+    {
+      "classification": "loopback",
+      "method": "GET",
+      "resource_type": "script",
+      "url": "http://127.0.0.1:53297/static/js/Selectbox.DQLmHckH.js"
+    },
+    {
+      "classification": "loopback",
+      "method": "GET",
+      "resource_type": "script",
+      "url": "http://127.0.0.1:53297/static/js/ErrorOutline.esm.CUUGLV2h.js"
+    },
+    {
+      "classification": "loopback",
+      "method": "GET",
+      "resource_type": "script",
+      "url": "http://127.0.0.1:53297/static/js/Cancel.esm.KqOdo_cK.js"
+    },
+    {
+      "classification": "loopback",
+      "method": "GET",
+      "resource_type": "script",
+      "url": "http://127.0.0.1:53297/static/js/useSyncComboBoxEnterTargetFocus.529dpieN.js"
+    },
+    {
+      "classification": "loopback",
+      "method": "GET",
+      "resource_type": "script",
+      "url": "http://127.0.0.1:53297/static/js/sortBy.BUWSphzK.js"
+    },
+    {
+      "classification": "loopback",
+      "method": "GET",
+      "resource_type": "script",
+      "url": "http://127.0.0.1:53297/static/js/_baseMap.DA43VJPW.js"
+    },
+    {
+      "classification": "loopback",
+      "method": "GET",
+      "resource_type": "script",
+      "url": "http://127.0.0.1:53297/static/js/Autocomplete.Bcx3ygxD.js"
+    },
+    {
+      "classification": "loopback",
+      "method": "GET",
+      "resource_type": "script",
+      "url": "http://127.0.0.1:53297/static/js/useMenuTrigger.SwAFLKvy.js"
+    },
+    {
+      "classification": "loopback",
+      "method": "GET",
+      "resource_type": "script",
+      "url": "http://127.0.0.1:53297/static/js/useLoadMoreSentinel.DY1gICkD.js"
+    },
+    {
+      "classification": "loopback",
+      "method": "GET",
+      "resource_type": "script",
+      "url": "http://127.0.0.1:53297/static/js/useCollator.DMh37PcH.js"
+    },
+    {
+      "classification": "loopback",
+      "method": "GET",
+      "resource_type": "script",
+      "url": "http://127.0.0.1:53297/static/js/useFormValidation.EJFT-Y4C.js"
+    },
+    {
+      "classification": "loopback",
+      "method": "GET",
+      "resource_type": "script",
+      "url": "http://127.0.0.1:53297/static/js/useFormReset.BTHqHzjH.js"
+    },
+    {
+      "classification": "loopback",
+      "method": "GET",
+      "resource_type": "script",
+      "url": "http://127.0.0.1:53297/static/js/Group.C6WDfL6V.js"
+    },
+    {
+      "classification": "loopback",
+      "method": "GET",
+      "resource_type": "script",
+      "url": "http://127.0.0.1:53297/static/js/Input.QVt9qGPo.js"
+    },
+    {
+      "classification": "loopback",
+      "method": "GET",
+      "resource_type": "script",
+      "url": "http://127.0.0.1:53297/static/js/useTextField.FJHLuC_4.js"
+    },
+    {
+      "classification": "loopback",
+      "method": "GET",
+      "resource_type": "script",
+      "url": "http://127.0.0.1:53297/static/js/useField.DbyAuzbu.js"
+    },
+    {
+      "classification": "loopback",
+      "method": "GET",
+      "resource_type": "script",
+      "url": "http://127.0.0.1:53297/static/js/useFilter.D_-Xf43e.js"
+    },
+    {
+      "classification": "loopback",
+      "method": "GET",
+      "resource_type": "script",
+      "url": "http://127.0.0.1:53297/static/js/WidgetLabel.CZAnT4RA.js"
+    },
+    {
+      "classification": "loopback",
+      "method": "GET",
+      "resource_type": "script",
+      "url": "http://127.0.0.1:53297/static/js/styled-components.CGjeSxk6.js"
+    },
+    {
+      "classification": "loopback",
+      "method": "GET",
+      "resource_type": "script",
+      "url": "http://127.0.0.1:53297/static/js/WidgetLabelHelpIcon.CIlhPUBj.js"
+    },
+    {
+      "classification": "loopback",
+      "method": "GET",
+      "resource_type": "script",
+      "url": "http://127.0.0.1:53297/static/js/requiredField.CNcKXcSP.js"
+    },
+    {
+      "classification": "loopback",
+      "method": "GET",
+      "resource_type": "script",
+      "url": "http://127.0.0.1:53297/static/js/useBasicWidgetState.Dcus2YLg.js"
+    },
+    {
+      "classification": "loopback",
+      "method": "GET",
+      "resource_type": "script",
+      "url": "http://127.0.0.1:53297/static/js/TextInput.ZdKSAxx1.js"
+    },
+    {
+      "classification": "loopback",
+      "method": "GET",
+      "resource_type": "script",
+      "url": "http://127.0.0.1:53297/static/js/TextField.DlvpJqwD.js"
+    },
+    {
+      "classification": "loopback",
+      "method": "GET",
+      "resource_type": "script",
+      "url": "http://127.0.0.1:53297/static/js/InputInstructions.AFJZkpXz.js"
+    },
+    {
+      "classification": "loopback",
+      "method": "GET",
+      "resource_type": "script",
+      "url": "http://127.0.0.1:53297/static/js/useDebouncedCallback.CXH3e5HB.js"
+    },
+    {
+      "classification": "loopback",
+      "method": "GET",
+      "resource_type": "script",
+      "url": "http://127.0.0.1:53297/static/js/useUpdateUiValue.DK3zD4SV.js"
+    },
+    {
+      "classification": "loopback",
+      "method": "GET",
+      "resource_type": "script",
+      "url": "http://127.0.0.1:53297/static/js/inputUtils.CnlRnOxS.js"
+    },
+    {
+      "classification": "loopback",
+      "method": "GET",
+      "resource_type": "script",
+      "url": "http://127.0.0.1:53297/static/js/Checkbox.D1UpdlyJ.js"
+    },
+    {
+      "classification": "loopback",
+      "method": "GET",
+      "resource_type": "script",
+      "url": "http://127.0.0.1:53297/static/js/WidgetLabelHelpIconInline.s_X48ZCF.js"
+    },
+    {
+      "classification": "loopback",
+      "method": "GET",
+      "resource_type": "script",
+      "url": "http://127.0.0.1:53297/static/js/useSlot.CwJ-ZG1l.js"
+    },
+    {
+      "classification": "loopback",
+      "method": "GET",
+      "resource_type": "script",
+      "url": "http://127.0.0.1:53297/static/js/checkboxIndicatorStyles.Du-ImxU-.js"
+    },
+    {
+      "classification": "loopback",
+      "method": "GET",
+      "resource_type": "script",
+      "url": "http://127.0.0.1:53297/static/js/Button.BvZWe9kF.js"
+    },
+    {
+      "classification": "loopback",
+      "method": "GET",
+      "resource_type": "script",
+      "url": "http://127.0.0.1:53297/static/js/DataFrame.C0jwq8P_.js"
+    },
+    {
+      "classification": "loopback",
+      "method": "GET",
+      "resource_type": "script",
+      "url": "http://127.0.0.1:53297/static/js/toConsumableArray.CMUiXI2r.js"
+    },
+    {
+      "classification": "loopback",
+      "method": "GET",
+      "resource_type": "script",
+      "url": "http://127.0.0.1:53297/static/js/Delete.esm.V7FPI6NK.js"
+    },
+    {
+      "classification": "loopback",
+      "method": "GET",
+      "resource_type": "script",
+      "url": "http://127.0.0.1:53297/static/js/FileDownload.esm.aMtZmCgd.js"
+    },
+    {
+      "classification": "loopback",
+      "method": "GET",
+      "resource_type": "script",
+      "url": "http://127.0.0.1:53297/static/js/_baseAssignValue.BHPscACd.js"
+    },
+    {
+      "classification": "loopback",
+      "method": "GET",
+      "resource_type": "script",
+      "url": "http://127.0.0.1:53297/static/js/withFullScreenWrapper.wRWa1mkL.js"
+    },
+    {
+      "classification": "loopback",
+      "method": "GET",
+      "resource_type": "script",
+      "url": "http://127.0.0.1:53297/static/js/Quiver.jn84Bu8Y.js"
+    },
+    {
+      "classification": "loopback",
+      "method": "GET",
+      "resource_type": "script",
+      "url": "http://127.0.0.1:53297/static/js/recordbatch.DZzpofef.js"
+    },
+    {
+      "classification": "loopback",
+      "method": "GET",
+      "resource_type": "script",
+      "url": "http://127.0.0.1:53297/static/js/serialization.Cwqwz3M1.js"
+    },
+    {
+      "classification": "loopback",
+      "method": "GET",
+      "resource_type": "script",
+      "url": "http://127.0.0.1:53297/static/js/range.BGBM2E4_.js"
+    },
+    {
+      "classification": "loopback",
+      "method": "GET",
+      "resource_type": "script",
+      "url": "http://127.0.0.1:53297/static/js/unzip.J6PK3RaU.js"
+    },
+    {
+      "classification": "loopback",
+      "method": "GET",
+      "resource_type": "script",
+      "url": "http://127.0.0.1:53297/static/js/isString.CRTjuwg4.js"
+    },
+    {
+      "classification": "loopback",
+      "method": "GET",
+      "resource_type": "script",
+      "url": "http://127.0.0.1:53297/static/js/moment.CUmmhN5W.js"
+    },
+    {
+      "classification": "loopback",
+      "method": "GET",
+      "resource_type": "script",
+      "url": "http://127.0.0.1:53297/static/js/arrowFormatUtils.DzilFJ3s.js"
+    },
+    {
+      "classification": "loopback",
+      "method": "GET",
+      "resource_type": "script",
+      "url": "http://127.0.0.1:53297/static/js/_baseIndexOf.CYLdY-L6.js"
+    },
+    {
+      "classification": "loopback",
+      "method": "GET",
+      "resource_type": "script",
+      "url": "http://127.0.0.1:53297/static/js/_hasUnicode.Cp9Achgk.js"
+    },
+    {
+      "classification": "loopback",
+      "method": "GET",
+      "resource_type": "script",
+      "url": "http://127.0.0.1:53297/static/js/numbro.DPvEQh5T.js"
+    },
+    {
+      "classification": "loopback",
+      "method": "GET",
+      "resource_type": "script",
+      "url": "http://127.0.0.1:53297/static/js/isEmpty.Dc97HolG.js"
+    },
+    {
+      "classification": "loopback",
+      "method": "GET",
+      "resource_type": "script",
+      "url": "http://127.0.0.1:53297/static/js/formatMoment.CVxEWQ-Q.js"
+    },
+    {
+      "classification": "loopback",
+      "method": "GET",
+      "resource_type": "script",
+      "url": "http://127.0.0.1:53297/static/js/formatNumber.ChBibRvl.js"
+    },
+    {
+      "classification": "loopback",
+      "method": "GET",
+      "resource_type": "script",
+      "url": "http://127.0.0.1:53297/static/js/sprintfjs.h_xjmwie.js"
+    },
+    {
+      "classification": "loopback",
+      "method": "GET",
+      "resource_type": "script",
+      "url": "http://127.0.0.1:53297/static/js/dist.C3aFMXBz.js"
+    },
+    {
+      "classification": "loopback",
+      "method": "GET",
+      "resource_type": "script",
+      "url": "http://127.0.0.1:53297/static/js/reactJsonViewCompat.BnnWk1-s.js"
+    },
+    {
+      "classification": "loopback",
+      "method": "GET",
+      "resource_type": "script",
+      "url": "http://127.0.0.1:53297/static/js/resolveDefaultExport.uGkX5Ctk.js"
+    },
+    {
+      "classification": "loopback",
+      "method": "GET",
+      "resource_type": "script",
+      "url": "http://127.0.0.1:53297/static/js/createDownloadLinkElement.CUSW88_5.js"
+    },
+    {
+      "classification": "loopback",
+      "method": "GET",
+      "resource_type": "script",
+      "url": "http://127.0.0.1:53297/static/js/pandasStylerUtils.o8U1s4VR.js"
+    },
+    {
+      "classification": "loopback",
+      "method": "GET",
+      "resource_type": "script",
+      "url": "http://127.0.0.1:53297/static/js/CustomTheme.wiMs7o6N.js"
+    },
+    {
+      "classification": "loopback",
+      "method": "GET",
+      "resource_type": "script",
+      "url": "http://127.0.0.1:53297/static/js/loadVegaEmbed.4uSMYs34.js"
+    },
+    {
+      "classification": "loopback",
+      "method": "GET",
+      "resource_type": "stylesheet",
+      "url": "http://127.0.0.1:53297/static/css/DataFrame.DUkanX9_.css"
+    },
+    {
+      "classification": "loopback",
+      "method": "GET",
+      "resource_type": "script",
+      "url": "http://127.0.0.1:53297/static/js/Metric.BE27H-gR.js"
+    },
+    {
+      "classification": "loopback",
+      "method": "GET",
+      "resource_type": "script",
+      "url": "http://127.0.0.1:53297/static/js/Radio.BiYhKivQ.js"
+    },
+    {
+      "classification": "loopback",
+      "method": "GET",
+      "resource_type": "script",
+      "url": "http://127.0.0.1:53297/static/js/PlotlyChart.BNvOVlSb.js"
+    },
+    {
+      "classification": "loopback",
+      "method": "GET",
+      "resource_type": "script",
+      "url": "http://127.0.0.1:53297/static/js/DownloadButton.BgHIb1JN.js"
+    },
+    {
+      "classification": "loopback",
+      "method": "GET",
+      "resource_type": "fetch",
+      "url": "http://127.0.0.1:53297/media/8c7d933095672ef03693bf7ced99110e.json"
+    },
+    {
+      "classification": "loopback",
+      "method": "GET",
+      "resource_type": "fetch",
+      "url": "http://127.0.0.1:53297/media/e943cb59ab3ed16f9afc84681a71a8a1.csv"
+    },
+    {
+      "classification": "loopback",
+      "method": "GET",
+      "resource_type": "fetch",
+      "url": "http://127.0.0.1:53297/media/7d89650d9f8e6f467ff81eb7ceb6a45a.csv"
+    },
+    {
+      "classification": "loopback",
+      "method": "GET",
+      "resource_type": "fetch",
+      "url": "http://127.0.0.1:53297/media/c78408c3a3e89de7d72ce392db3057d6.csv"
+    },
+    {
+      "classification": "loopback",
+      "method": "GET",
+      "resource_type": "fetch",
+      "url": "http://127.0.0.1:53297/media/271c5c21cb574ab6566f0be86700a7fd.csv"
+    },
+    {
+      "classification": "loopback",
+      "method": "GET",
+      "resource_type": "fetch",
+      "url": "http://127.0.0.1:53297/media/e314d7eb23dea3d73be46cacea72e29e.html"
+    }
+  ],
+  "schema": "modalitymap.ui_network_capture/v1",
+  "websockets": [
+    "ws://127.0.0.1:53297/_stcore/stream"
+  ]
+}
