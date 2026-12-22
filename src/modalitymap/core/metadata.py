@@ -223,6 +223,10 @@ def _timedelta_ns(value: timedelta | np.timedelta64) -> Fraction | str:
             return str(value)
         count = int(np.asarray(value).view(np.int64).item())
         return count * multiple * factor
+    if isinstance(value, pd.Timedelta):
+        # Exact int64 nanoseconds; days/seconds/microseconds would
+        # truncate the sub-microsecond remainder (FIX-P060-09).
+        return Fraction(int(value.value))
     micros = (value.days * 86_400 + value.seconds) * 1_000_000 + value.microseconds
     return Fraction(micros * 1_000)
 

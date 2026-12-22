@@ -876,6 +876,43 @@ def test_timedelta_metadata_agree_conflict_and_nat_null() -> None:
     }
 
 
+def test_sub_microsecond_pd_timedelta_metadata_is_exact_ns() -> None:
+    # FIX-P060-09: 1500ns vs 1000ns conflicts (no truncation);
+    # 1500ns pd.Timedelta agrees with np.timedelta64(1500, "ns");
+    # negative sub-microsecond values stay exact too.
+    inputs = [
+        make_input(
+            "rna",
+            ["c1", "c2", "c3"],
+            {
+                "f": object_series(
+                    [
+                        pd.Timedelta(1500, unit="ns"),
+                        pd.Timedelta(1500, unit="ns"),
+                        pd.Timedelta(-500, unit="ns"),
+                    ]
+                )
+            },
+        ),
+        make_input(
+            "atac",
+            ["c1", "c2", "c3"],
+            {
+                "f": object_series(
+                    [
+                        pd.Timedelta(1000, unit="ns"),
+                        np.timedelta64(1500, "ns"),
+                        pd.Timedelta(-1000, unit="ns"),
+                    ]
+                )
+            },
+        ),
+    ]
+    result = field_of(audit_both(inputs, {"f": {"rna": "f", "atac": "f"}}), "f")
+    assert result.value_conflict_count == 2  # c1 and c3, not c2
+    assert result.missingness_difference_count == 0
+
+
 def test_bytes_and_complex_metadata_families() -> None:
     inputs = [
         make_input(

@@ -156,6 +156,11 @@ def _duration_ns(value: timedelta | np.timedelta64) -> Fraction | str:
             return str(value)
         seconds = _np_count(value) * multiple * _SECONDS_PER_UNIT[unit]
         return seconds * 1_000_000_000
+    if isinstance(value, pd.Timedelta):
+        # Oracle's own exact path: a pandas Timedelta's stored value
+        # already counts nanoseconds, including any part below one
+        # microsecond that the timedelta fields cannot express.
+        return Fraction(value.value)
     total_micros = (
         (value.days * 24 * 3600 + value.seconds) * 1_000_000 + value.microseconds
     )

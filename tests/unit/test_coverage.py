@@ -651,6 +651,37 @@ def test_timedelta_strata_merge_spellings_and_nat_missing() -> None:
     assert (missing.raw_rows, missing.valid_identities) == (1, 1)
 
 
+def test_sub_microsecond_pd_timedelta_strata_are_exact_ns() -> None:
+    # FIX-P060-09: 1500ns and 1000ns are distinct buckets (no
+    # truncation); np.timedelta64(1500, "ns") shares the 1500ns
+    # bucket; negative sub-microsecond values stay exact.
+    inputs = [
+        make_input(
+            "rna",
+            ["A", "B", "C", "D"],
+            {
+                "batch_id": object_series(
+                    [
+                        pd.Timedelta(1500, unit="ns"),
+                        pd.Timedelta(1000, unit="ns"),
+                        np.timedelta64(1500, "ns"),
+                        pd.Timedelta(-1500, unit="ns"),
+                    ]
+                )
+            },
+        ),
+        make_input("atac", ["A", "B", "C", "D"], {"batch_id": ["b1"] * 4}),
+    ]
+    _, _, coverage = cover(inputs, {"batch_id": {"rna": "batch_id", "atac": "batch_id"}})
+    by_key = entries_by_key(coverage)
+    merged = by_key[("rna", "batch_id", "timedelta:1500ns")]
+    assert (merged.raw_rows, merged.valid_identities) == (2, 2)
+    distinct = by_key[("rna", "batch_id", "timedelta:1000ns")]
+    assert (distinct.raw_rows, distinct.valid_identities) == (1, 1)
+    negative = by_key[("rna", "batch_id", "timedelta:-1500ns")]
+    assert (negative.raw_rows, negative.valid_identities) == (1, 1)
+
+
 def test_bytes_decimal_huge_int_strata_are_distinct_typed_buckets() -> None:
     inputs = [
         make_input(

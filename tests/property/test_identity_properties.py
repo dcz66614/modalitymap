@@ -91,6 +91,11 @@ _COMPONENTS: list[object] = [
     timedelta(days=1),
     np.timedelta64(24, "h"),
     np.timedelta64("NaT", "ns"),
+    # FIX-P060-09: sub-microsecond pd.Timedelta exact-ns spellings.
+    pd.Timedelta(1500, unit="ns"),
+    pd.Timedelta(1000, unit="ns"),
+    np.timedelta64(1500, "ns"),
+    pd.Timedelta(-1500, unit="ns"),
     Decimal(1),
     Decimal("0.1"),
     Decimal("NaN"),

@@ -660,6 +660,51 @@ def test_timedelta_identity_pairs_across_spellings_and_nat_is_missing() -> None:
     }
 
 
+def test_sub_microsecond_pd_timedelta_identity_is_exact_ns() -> None:
+    # FIX-P060-09: 1500ns must not truncate to 1000ns (false pair),
+    # and must pair with the same np.timedelta64 duration.
+    config = make_config(["rna", "atac"], ["obs_names"])
+    apart = [
+        make_input("rna", [pd.Timedelta(1500, unit="ns")]),
+        make_input("atac", [pd.Timedelta(1000, unit="ns")]),
+    ]
+    index = build_identity_keys(apart, config)
+    assert index == oracle.reference_identity_index(apart, config)
+    assert index.valid_keys["rna"] & index.valid_keys["atac"] == set()
+    assert len(index.valid_keys["rna"] | index.valid_keys["atac"]) == 2
+
+    together = [
+        make_input("rna", [pd.Timedelta(1500, unit="ns")]),
+        make_input("atac", [np.timedelta64(1500, "ns")]),
+    ]
+    index = build_identity_keys(together, config)
+    assert index == oracle.reference_identity_index(together, config)
+    assert index.valid_keys["rna"] & index.valid_keys["atac"] == {
+        (("timedelta", Fraction(1500)),)
+    }
+
+
+def test_negative_sub_microsecond_pd_timedelta_identity_is_exact_ns() -> None:
+    config = make_config(["rna", "atac"], ["obs_names"])
+    inputs = [
+        make_input(
+            "rna",
+            [pd.Timedelta(-1500, unit="ns"), pd.Timedelta(-500, unit="ns")],
+        ),
+        make_input(
+            "atac",
+            [np.timedelta64(-1500, "ns"), pd.Timedelta(-1000, unit="ns")],
+        ),
+    ]
+    index = build_identity_keys(inputs, config)
+    assert index == oracle.reference_identity_index(inputs, config)
+    # -500ns must not truncate to -1000ns; only -1500ns pairs.
+    assert index.valid_keys["rna"] & index.valid_keys["atac"] == {
+        (("timedelta", Fraction(-1500)),)
+    }
+    assert len(index.valid_keys["rna"] | index.valid_keys["atac"]) == 3
+
+
 def test_huge_int_identity_pairs_exactly() -> None:
     inputs = [
         make_input("rna", [10**30, 10**400]),
