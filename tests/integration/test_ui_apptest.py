@@ -4,8 +4,11 @@ Drives the real ``ui/app.py`` headlessly: initial load, demo MM-B run
 against preset truth, expectation switch to fully_paired, the
 include-row-ids export opt-in, the missing-file error path, and the
 FIX-P060-04 markdown-injection regression (a modality/field name
-carrying markdown image syntax must render inert). Synthetic data
-only; filesystem paths point inside a pytest tmp dir.
+carrying markdown image syntax must render inert). FIX-R1 additions:
+every demo preset MM-A..MM-H run through the UI against preset truth
+(Q10), and the pre-run structure inspection (book section 4.1 step
+2) for demo and local-file inputs. Synthetic data only; filesystem
+paths point inside a pytest tmp dir.
 """
 
 from __future__ import annotations
@@ -20,6 +23,7 @@ import pandas as pd
 import pytest
 from streamlit.testing.v1 import AppTest
 
+from modalitymap.synthetic.presets import get_preset
 from modalitymap.ui.components import _joined, escape_markdown
 
 APP_PATH = (
@@ -88,6 +92,127 @@ def test_demo_mm_b_run_matches_preset_truth() -> None:
         "Download metadata\\_conflicts\\.csv",
         "Download index\\.html",
     ]
+
+
+@pytest.mark.parametrize(
+    "preset",
+    ["MM-A", "MM-B", "MM-C", "MM-D", "MM-E", "MM-F", "MM-G", "MM-H"],
+)
+def test_demo_preset_run_matches_preset_truth(preset: str) -> None:
+    """Q10: every demo preset runs end-to-end in the UI (FIX-R1).
+
+    The sidebar syncs expectation/normalization/scope/strata/shared
+    fields from the preset's planted setup, so headline counts must
+    equal the by-construction truth manifest exactly.
+    """
+    truth = get_preset(preset).truth
+    at = _load()
+    _by_key(at.selectbox, "demo_preset").set_value(preset).run()
+    assert not at.exception
+    _by_key(at.button, "run_button").click().run()
+    assert not at.exception
+    assert not at.error
+    report = at.session_state["mm_report"]
+    counts = report["counts"]
+    assert counts["union"] == truth.union
+    assert counts["all_modalities_intersection"] == truth.intersection
+    assert counts["complete"] == truth.complete
+    assert counts["partial_paired"] == truth.partial_paired
+    assert counts["modality_only"] == truth.modality_only
+    assert counts["duplicate_ambiguous_keys"] == truth.duplicate_ambiguous_keys
+    assert counts["missing_identity_rows"] == truth.missing_identity_rows
+    assert counts["raw_observations"] == truth.raw_observations
+    assert report["row_accounting"]["unaccounted_rows"] == 0
+    metrics = {metric.label: metric.value for metric in at.metric}
+    assert metrics["Union"] == str(truth.union)
+    assert metrics["All-modality intersection"] == str(truth.intersection)
+
+
+def _structure_rows(at: AppTest) -> list[dict[str, Any]]:
+    for element in at.dataframe:
+        frame = element.value
+        if "unique obs_names" in frame.columns:
+            return frame.to_dict("records")
+    raise AssertionError("no structure inspection table rendered")
+
+
+def _obs_column_rows(at: AppTest) -> list[dict[str, Any]]:
+    for element in at.dataframe:
+        frame = element.value
+        if "obs column" in frame.columns:
+            return frame.to_dict("records")
+    raise AssertionError("no obs column table rendered")
+
+
+def test_structure_inspection_shown_before_run_for_demo() -> None:
+    # Book section 4.1 step 2 (P2-04): MM-B is the default preset;
+    # structure renders on load, before any Run click.
+    at = _load()
+    assert not at.exception
+    assert "mm_report" not in at.session_state
+    rows = {row["modality"]: row for row in _structure_rows(at)}
+    assert set(rows) == {"rna", "atac", "protein"}
+    for row in rows.values():
+        assert row["n_obs"] == 5
+        assert row["n_vars"] == 50
+        assert row["unique obs_names"] == 5
+        assert row["duplicate obs_names"] == "no"
+        assert row["obs columns"] == 3
+    columns = {
+        (row["modality"], row["obs column"]) for row in _obs_column_rows(at)
+    }
+    assert ("rna", "sample_id") in columns
+    assert ("atac", "batch_id") in columns
+    assert ("protein", "donor_id") in columns
+    assert all(row["dtype"] for row in _obs_column_rows(at))
+
+
+def test_structure_inspection_flags_duplicate_obs_names_mm_d() -> None:
+    at = _load()
+    _by_key(at.selectbox, "demo_preset").set_value("MM-D").run()
+    assert not at.exception
+    rows = {row["modality"]: row for row in _structure_rows(at)}
+    # MM-D plants a duplicate identity in rna and in atac.
+    assert rows["rna"]["duplicate obs_names"] == "yes"
+    assert rows["rna"]["unique obs_names"] < rows["rna"]["n_obs"]
+    assert rows["atac"]["duplicate obs_names"] == "yes"
+    assert rows["protein"]["duplicate obs_names"] == "no"
+
+
+def test_structure_inspection_for_local_h5ad_paths(tmp_path: Path) -> None:
+    first = _write_h5ad(
+        tmp_path / "rna.h5ad",
+        pd.DataFrame(
+            {"sample_id": ["s1", "s1", "s2"]},
+            index=pd.Index(["c1", "c1", "c2"]),
+        ),
+    )
+    second = _write_h5ad(
+        tmp_path / "atac.h5ad",
+        pd.DataFrame(
+            {"sample_id": ["s1", "s2"], "batch_id": [1, 2]},
+            index=pd.Index(["c1", "c2"]),
+        ),
+    )
+    at = _load()
+    _by_key(at.selectbox, "input_mode").set_value("Local .h5ad paths").run()
+    _by_key(at.text_input, "h5ad_path_0").set_value(str(first)).run()
+    _by_key(at.text_input, "h5ad_path_1").set_value(str(second)).run()
+    assert not at.exception
+    assert not at.error
+    assert "mm_report" not in at.session_state
+    rows = {row["modality"]: row for row in _structure_rows(at)}
+    assert rows["rna"]["n_obs"] == 3
+    assert rows["rna"]["n_vars"] == 2
+    assert rows["rna"]["unique obs_names"] == 2
+    assert rows["rna"]["duplicate obs_names"] == "yes"
+    assert rows["atac"]["n_obs"] == 2
+    assert rows["atac"]["duplicate obs_names"] == "no"
+    dtypes = {
+        (row["modality"], row["obs column"]): row["dtype"]
+        for row in _obs_column_rows(at)
+    }
+    assert dtypes[("atac", "batch_id")] == "int64"
 
 
 def test_switch_expectation_to_fully_paired_flags_orphans() -> None:

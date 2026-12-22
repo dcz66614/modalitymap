@@ -31,10 +31,13 @@ content itself is never altered. Table cells go through
 
 from __future__ import annotations
 
-from collections.abc import Mapping
-from typing import Any
+from collections.abc import Mapping, Sequence
+from typing import TYPE_CHECKING, Any
 
 import streamlit as st
+
+if TYPE_CHECKING:
+    from modalitymap.core.types import ModalityInput
 
 __all__ = [
     "MAX_TABLE_ROWS",
@@ -44,9 +47,12 @@ __all__ = [
     "limitations_block",
     "membership_patterns_table",
     "metadata_audit_table",
+    "obs_column_rows",
     "overview_metrics",
     "pairwise_table",
     "retention_preview_table",
+    "structure_inspection",
+    "structure_summary_rows",
 ]
 
 Report = dict[str, Any]
@@ -107,6 +113,86 @@ def _show_table(rows: list[dict[str, Any]]) -> None:
         st.caption(f"Showing first {MAX_TABLE_ROWS} of {len(rows)} rows.")
         rows = rows[:MAX_TABLE_ROWS]
     st.dataframe(rows, hide_index=True, width="stretch")
+
+
+def _unique_count(values: Sequence[object]) -> int:
+    """Distinct value count; unhashable values fall back to repr."""
+    try:
+        return len(set(values))
+    except TypeError:
+        return len({repr(value) for value in values})
+
+
+def structure_summary_rows(
+    inputs: Sequence[ModalityInput],
+) -> list[dict[str, Any]]:
+    """Per-modality structure rows for the pre-run inspection.
+
+    Book section 4.1 step 2: ``n_obs``, ``n_vars``, ``obs_names``
+    uniqueness and duplicate presence, shown after input selection
+    and before Run. Counts only -- no raw obs_names are displayed.
+    ``n_vars`` is shape metadata from the backed reader (``X`` is
+    never read); ``None`` (in-memory tables without a var axis)
+    renders as ``n/a``.
+    """
+    rows: list[dict[str, Any]] = []
+    for modality_input in inputs:
+        unique = _unique_count(modality_input.obs_names)
+        rows.append(
+            {
+                "modality": modality_input.name,
+                "n_obs": modality_input.n_obs,
+                "n_vars": (
+                    modality_input.n_vars
+                    if modality_input.n_vars is not None
+                    else "n/a"
+                ),
+                "unique obs_names": unique,
+                "duplicate obs_names": (
+                    "yes" if unique < modality_input.n_obs else "no"
+                ),
+                "obs columns": len(modality_input.obs.columns),
+            }
+        )
+    return rows
+
+
+def obs_column_rows(
+    inputs: Sequence[ModalityInput],
+) -> list[dict[str, Any]]:
+    """One row per (modality, .obs column) with its dtype."""
+    return [
+        {
+            "modality": modality_input.name,
+            "obs column": str(column),
+            "dtype": str(modality_input.obs[column].dtype),
+        }
+        for modality_input in inputs
+        for column in modality_input.obs.columns
+    ]
+
+
+def structure_inspection(inputs: Sequence[ModalityInput]) -> None:
+    """Render the pre-run structure inspection (book section 4.1).
+
+    Modality and column names are untrusted file content; they reach
+    only ``st.dataframe`` cells (plain text, not markdown), never a
+    markdown sink.
+    """
+    st.subheader("Input structure (before Run)")
+    st.caption(
+        "Per-modality shape and obs_names uniqueness from the backed "
+        "readers; only obs_names/obs metadata was read, X was not. "
+        "Duplicate obs_names are shown as a count signal here and "
+        "isolated fail-closed by the preflight itself."
+    )
+    _show_table(structure_summary_rows(inputs))
+    column_rows = obs_column_rows(inputs)
+    if column_rows:
+        st.markdown("**.obs columns and dtypes**")
+        _show_table(column_rows)
+    else:
+        st.info("No .obs columns in any modality.")
 
 
 def _valid_counts(report: Report) -> dict[str, int]:

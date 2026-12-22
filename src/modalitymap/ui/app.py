@@ -11,14 +11,20 @@ The flags bind the server to loopback and turn usage stats off.
 picks it up when launched from the repository root, so the flags
 above are the cwd-independent form; do not drop them.
 
-The page is a thin shell over the core API: on **Run** it loads inputs
-(demo preset tables in memory, or local ``.h5mu`` / ``.h5ad`` paths
-opened backed read-only by ``modalitymap.io``), then runs
+The page is a thin shell over the core API. After input selection it
+shows the pre-run structure inspection (book section 4.1 step 2:
+per-modality ``n_obs``/``n_vars``, ``obs_names`` uniqueness, ``.obs``
+columns with dtypes) from the backed readers, which read only
+``obs_names``/``obs`` metadata and never ``X``. On **Run** it loads
+inputs (demo preset tables in memory, or local ``.h5mu`` / ``.h5ad``
+paths opened backed read-only by ``modalitymap.io``), then runs
 identity -> pairing -> metadata -> coverage -> report exactly as the
 CLI does, stores the report dict and identity index in session state,
 and renders overview metrics plus views A-E from that stored report.
-Nothing is computed until Run is clicked; changing a widget only
-re-renders the stored state (with a "settings changed" note).
+No preflight computation happens until Run is clicked; changing a
+widget only re-renders the stored state (with a "settings changed"
+note) and refreshes the structure inspection when the selected input
+changes.
 
 Privacy (book section 10): local paths only -- there is no upload
 widget copying user data; the server binds loopback and usage stats
@@ -318,6 +324,73 @@ def _load_inputs(config: dict[str, Any]) -> tuple[list[ModalityInput], str]:
     return load_h5ad_inputs(paths), "MM-UI-RUN"
 
 
+def _path_signature(path: str) -> tuple[Any, ...]:
+    """(size, mtime_ns) for cache invalidation; missing files marked."""
+    try:
+        stat = Path(path).stat()
+    except OSError:
+        return ("missing", path)
+    return (path, stat.st_size, stat.st_mtime_ns)
+
+
+def _inspection_key(config: dict[str, Any]) -> tuple[Any, ...] | None:
+    """Cache key for the pre-run structure inspection, or None.
+
+    None means the current selection cannot be loaded yet (no path,
+    fewer than two ``.h5ad`` entries, empty/duplicate modality
+    names); the inspection is then skipped silently and Run remains
+    the authoritative error surface.
+    """
+    if config["input_mode"] == INPUT_MODE_DEMO:
+        return ("demo", config["preset"])
+    if config["input_mode"] == INPUT_MODE_H5MU:
+        if not config["h5mu_path"]:
+            return None
+        return ("h5mu", _path_signature(config["h5mu_path"]))
+    entries = [(name, path) for name, path in config["h5ad_entries"] if path]
+    names = [name for name, _ in entries]
+    if len(entries) < 2 or not all(names) or len(set(names)) != len(names):
+        return None
+    return (
+        "h5ad",
+        tuple((name, _path_signature(path)) for name, path in entries),
+    )
+
+
+def _render_structure_inspection(config: dict[str, Any]) -> None:
+    """Show book section 4.1 step 2 structure for the selected input.
+
+    Inputs are loaded through the same backed readers as Run (never
+    ``X``) and cached in session state keyed by the selection plus
+    file size/mtime, so widget reruns do not re-read files. A load
+    failure is a caption, not an error: Run reports it authoritatively.
+    """
+    key = _inspection_key(config)
+    if key is None:
+        return
+    cached: (
+        tuple[tuple[Any, ...], list[ModalityInput] | None, ModalityMapError | None]
+        | None
+    ) = st.session_state.get("mm_inspection")
+    if cached is None or cached[0] != key:
+        try:
+            inputs, _run_id = _load_inputs(config)
+            cached = (key, inputs, None)
+        except ModalityMapError as error:
+            cached = (key, None, error)
+        st.session_state["mm_inspection"] = cached
+    _key, cached_inputs, cached_error = cached
+    if cached_error is not None:
+        st.caption(
+            "Input structure unavailable: "
+            f"[{cached_error.code}] "
+            f"{components.escape_markdown(cached_error.message)}"
+        )
+        return
+    if cached_inputs is not None:
+        components.structure_inspection(cached_inputs)
+
+
 def _run(config: dict[str, Any]) -> None:
     """Run the core pipeline and store report + index in session state."""
     inputs, run_id = _load_inputs(config)
@@ -458,6 +531,7 @@ def main() -> None:
     )
 
     config = _sidebar()
+    _render_structure_inspection(config)
 
     if config["run_clicked"]:
         try:
@@ -481,9 +555,10 @@ def main() -> None:
     report = st.session_state.get("mm_report")
     if report is None:
         st.info(
-            "Configure the input in the sidebar, then click "
-            "**Run preflight**. Nothing runs until Run is clicked. "
-            "The demo presets are synthetic and safe to explore."
+            "Configure the input in the sidebar, check the input "
+            "structure above, then click **Run preflight**. No "
+            "preflight runs until Run is clicked. The demo presets "
+            "are synthetic and safe to explore."
         )
         components.limitations_block()
         return
