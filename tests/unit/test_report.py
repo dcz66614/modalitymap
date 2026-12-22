@@ -720,3 +720,43 @@ def test_subtype_mismatch_diagnostic_in_report() -> None:
         "subtypes" in line and "date" in line and "datetime" in line
         for line in report["diagnostics"]
     )
+
+
+def test_semantic_rejects_row_partition_gap() -> None:
+    # R1 P3-02: rows must partition exactly; a report whose raw total
+    # exceeds valid+duplicate+missing (rows vanishing) is rejected,
+    # where the old "<=" conservation check let it through.
+    inputs = [
+        ModalityInput(
+            name="rna",
+            source_path="synthetic://rna",
+            obs_names=["c1", "c2"],
+            obs=pd.DataFrame(index=[0, 1]),
+        ),
+        ModalityInput(
+            name="atac",
+            source_path="synthetic://atac",
+            obs_names=["c1", "c2"],
+            obs=pd.DataFrame(index=[0, 1]),
+        ),
+    ]
+    report = custom_report(inputs)
+    validate_report(report)
+    report["counts"]["raw_by_modality"]["rna"] += 1
+    report["counts"]["raw_observations"] += 1
+    report["row_accounting"]["input_rows"] += 1
+    report["row_accounting"]["classified_rows"] += 1
+    with pytest.raises(SchemaError) as excinfo:
+        validate_report(report)
+    assert "MM_REPORT_COUNTS_INCONSISTENT" in str(excinfo.value)
+    assert "partition exactly" in str(excinfo.value)
+
+
+def test_semantic_rejects_duplicate_batch_coverage_row() -> None:
+    # R1 P3-02: duplicate (modality, strata_field, strata_value) rows.
+    report = _tamper_base()
+    assert report["batch_coverage"]
+    report["batch_coverage"].append(copy.deepcopy(report["batch_coverage"][0]))
+    with pytest.raises(SchemaError) as excinfo:
+        validate_report(report)
+    assert "duplicate batch_coverage row" in str(excinfo.value)

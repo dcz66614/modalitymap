@@ -1118,11 +1118,22 @@ def _validate_semantics(report: dict[str, Any]) -> None:
         f"{diagnostics['missing_identity']['rows']} != "
         f"counts.missing_identity_rows={counts['missing_identity_rows']}",
     )
+    # Exact row partition (R1 P3-02): every raw row is exactly one of
+    # a valid identity's single row, a duplicate-ambiguous row, or a
+    # missing-identity row. A "<=" check would let rows vanish.
+    partition = (
+        sum(valid_by.values())
+        + duplicate["rows"]
+        + counts["missing_identity_rows"]
+    )
     errors.check(
-        counts["missing_identity_rows"] + duplicate["rows"]
-        <= counts["raw_observations"],
+        partition == counts["raw_observations"],
         _COUNTS_CODE,
-        "missing + duplicate-ambiguous rows exceed raw_observations",
+        f"valid rows ({sum(valid_by.values())}) + duplicate-ambiguous "
+        f"rows ({duplicate['rows']}) + missing-identity rows "
+        f"({counts['missing_identity_rows']}) = {partition} != "
+        f"raw_observations={counts['raw_observations']}; rows must "
+        "partition exactly",
     )
 
     # --- row accounting --------------------------------------------------
@@ -1151,7 +1162,23 @@ def _validate_semantics(report: dict[str, Any]) -> None:
     # --- batch coverage ----------------------------------------------------
     batch: list[dict[str, Any]] = report["batch_coverage"]
     grouped: dict[tuple[str, str], list[dict[str, Any]]] = {}
+    seen_batch_rows: set[tuple[str, str, str]] = set()
     for entry in batch:
+        # R1 P3-02: one row per (modality, strata_field, strata_value).
+        batch_key = (
+            entry["modality"],
+            entry["strata_field"],
+            entry["strata_value"],
+        )
+        errors.check(
+            batch_key not in seen_batch_rows,
+            _COUNTS_CODE,
+            f"duplicate batch_coverage row for modality "
+            f"{entry['modality']!r}, strata_field "
+            f"{entry['strata_field']!r}, strata_value "
+            f"{entry['strata_value']!r}",
+        )
+        seen_batch_rows.add(batch_key)
         _check_modality_keys(
             errors,
             "batch_coverage[].modality",
