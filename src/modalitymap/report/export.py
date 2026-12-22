@@ -19,7 +19,9 @@ report is schema-validated before anything is written (fail closed).
 Safety properties (FIX-P060-05):
 
 - CSV formula neutralization: any string cell (header or data) whose
-  first character is one of ``= + - @ \\t \\r`` is prefixed with a
+  first character is one of ``= + - @ \\t \\r``, or whose first
+  non-whitespace character (after spaces, newlines, carriage returns
+  or tabs) is one of ``= + - @``, is prefixed with a
   single quote ``'`` so a spreadsheet cannot evaluate an
   attacker-controlled modality/field name as a formula. Numeric
   cells are unaffected (counts/coverages never carry those leading
@@ -94,6 +96,12 @@ _FORMULA_LEADING: frozenset[str] = frozenset("=+-@\t\r")
 
 def _neutralize_csv_cell(cell: str) -> str:
     if cell and cell[0] in _FORMULA_LEADING:
+        return "'" + cell
+    # R1 P3-04: spreadsheets also evaluate cells like " =1+1" or
+    # "\n=1+1" after trimming leading whitespace, so check the first
+    # non-whitespace character too.
+    stripped = cell.lstrip(" \n\r\t")
+    if stripped and stripped[0] in "=+-@":
         return "'" + cell
     return cell
 
@@ -338,7 +346,9 @@ def _index_html(report: dict[str, Any]) -> bytes:
             _esc(
                 f"raw_ids_included={_number(privacy['raw_ids_included'])}, "
                 "raw_metadata_values_included="
-                f"{_number(privacy['raw_metadata_values_included'])}"
+                f"{_number(privacy['raw_metadata_values_included'])}, "
+                "strata_labels_included="
+                f"{_number(privacy['strata_labels_included'])}"
             ),
         ],
     ]
@@ -356,9 +366,11 @@ def _index_html(report: dict[str, Any]) -> bytes:
                     _esc(_fraction(coverage.get(f"{second}->{first}"))),
                 ]
             )
+    raw_by_modality: dict[str, int] = counts["raw_by_modality"]
     complete_rows = [
         [
             _esc(modality),
+            _esc(raw_by_modality[modality]),
             _esc(valid[modality]),
             _esc(_fraction(report["complete_coverage"].get(modality))),
         ]
@@ -437,7 +449,8 @@ count and rule.</p>
 <h2>Pairwise overlap and directional coverage</h2>
 {_table(["Pair", "Shared identities", "Coverage first to second",
           "Coverage second to first"], pairwise_rows)}
-{_table(["Modality", "Valid identities", "Complete coverage"], complete_rows)}
+{_table(["Modality", "Raw rows", "Valid identities", "Complete coverage"],
+         complete_rows)}
 <h2>Membership patterns</h2>
 {_table(["Modalities", "Count", "Classification", "Orphan-expected"],
          pattern_rows)}
@@ -551,6 +564,76 @@ def _write_bundle_atomically(
         shutil.rmtree(staging_root, ignore_errors=True)
 
 
+def _validate_index_row_counts(
+    report: dict[str, Any], identity_index: IdentityIndex
+) -> None:
+    """Refuse an identity index whose row counts contradict the report.
+
+    R1 P3-04: matching modality names alone would let observations.csv
+    ship rows from a different run than report.json describes. Every
+    count the report carries about rows -- raw per modality, valid per
+    modality, duplicate-ambiguous rows, missing-identity rows -- must
+    agree with the index (both its raw_counts and its row records).
+    """
+    counts = report["counts"]
+    diagnostics = report["identity_diagnostics"]
+    problems: list[str] = []
+    if dict(identity_index.raw_counts) != dict(counts["raw_by_modality"]):
+        problems.append(
+            f"raw_counts {dict(identity_index.raw_counts)} != "
+            f"counts.raw_by_modality {dict(counts['raw_by_modality'])}"
+        )
+    records_by_modality: dict[str, int] = {}
+    valid_by_modality: dict[str, int] = {}
+    for record in identity_index.row_records:
+        records_by_modality[record.modality] = (
+            records_by_modality.get(record.modality, 0) + 1
+        )
+        if record.status.value == "valid":
+            valid_by_modality[record.modality] = (
+                valid_by_modality.get(record.modality, 0) + 1
+            )
+    for modality in report["modalities"]:
+        if records_by_modality.get(modality, 0) != counts["raw_by_modality"][modality]:
+            problems.append(
+                f"row records for {modality!r}: "
+                f"{records_by_modality.get(modality, 0)} != raw rows "
+                f"{counts['raw_by_modality'][modality]}"
+            )
+        if valid_by_modality.get(modality, 0) != counts["valid_by_modality"][modality]:
+            problems.append(
+                f"valid row records for {modality!r}: "
+                f"{valid_by_modality.get(modality, 0)} != valid identities "
+                f"{counts['valid_by_modality'][modality]}"
+            )
+    if len(identity_index.row_records) != counts["raw_observations"]:
+        problems.append(
+            f"total row records {len(identity_index.row_records)} != "
+            f"counts.raw_observations {counts['raw_observations']}"
+        )
+    duplicate_rows = sum(
+        len(rows)
+        for groups in identity_index.duplicate_groups.values()
+        for rows in groups.values()
+    )
+    if duplicate_rows != diagnostics["duplicate_ambiguous"]["rows"]:
+        problems.append(
+            f"duplicate-ambiguous rows {duplicate_rows} != report "
+            f"{diagnostics['duplicate_ambiguous']['rows']}"
+        )
+    if identity_index.missing_identity_rows != counts["missing_identity_rows"]:
+        problems.append(
+            f"missing-identity rows {identity_index.missing_identity_rows} "
+            f"!= report {counts['missing_identity_rows']}"
+        )
+    if problems:
+        raise ModalityMapError(
+            "identity index row counts do not match the report: "
+            + "; ".join(problems),
+            code="MM_EXPORT_INDEX_ROW_COUNT_MISMATCH",
+        )
+
+
 def export_report(
     report: dict[str, Any],
     output_dir: str | Path,
@@ -607,6 +690,7 @@ def export_report(
                 f"not match report modalities {report['modalities']}",
                 code="MM_EXPORT_INDEX_MODALITY_MISMATCH",
             )
+        _validate_index_row_counts(report, identity_index)
     if destination.is_dir():
         for name in (*DEFAULT_FILES, OBSERVATIONS_FILE):
             _check_bundle_member(destination, name)

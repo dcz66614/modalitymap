@@ -510,3 +510,96 @@ def test_failed_swap_rolls_back_previous_bundle(
         export_report(replacement, tmp_path)
     assert _snapshot(tmp_path) == before
     assert {path.name for path in tmp_path.iterdir()} == set(before)
+
+
+def test_index_html_renders_strata_flag_and_raw_by_modality(
+    tmp_path: Path,
+) -> None:
+    # R1 P2-02: ADR-002 strata_labels_included and raw_by_modality
+    # must appear in index.html, with hostile strata labels escaped.
+    hostile = '<script>alert("x")</script>'
+    inputs = [
+        ModalityInput(
+            name="rna",
+            source_path="synthetic://rna",
+            obs_names=["c1", "c2", "c3"],
+            obs=pd.DataFrame({"batch_id": [hostile, hostile, "b2"]}),
+        ),
+        ModalityInput(
+            name="atac",
+            source_path="synthetic://atac",
+            obs_names=["c1", "c2"],
+            obs=pd.DataFrame({"batch_id": ["b1", "b1"]}),
+        ),
+    ]
+    config = RunConfig(
+        modalities=("rna", "atac"),
+        identity=IdentityConfig(
+            source=IdentitySource.OBS_NAMES,
+            fields_by_modality={"rna": ["obs_names"], "atac": ["obs_names"]},
+            normalization=Normalization.EXACT,
+            expectation=Expectation.MOSAIC,
+        ),
+        shared_field_map={},
+        strata_field_map={"batch_id": {"rna": "batch_id", "atac": "batch_id"}},
+        include_row_ids=False,
+        run_id="MM-TEST-P2-02",
+    )
+    index = build_identity_keys(inputs, config.identity)
+    pairing = analyze_pairing(index)
+    metadata = audit_metadata(inputs, index, config.shared_field_map)
+    coverage = compute_batch_coverage(inputs, index, pairing, config.strata_field_map)
+    report = build_report(pairing, metadata, coverage, index, config)
+    assert report["privacy"]["strata_labels_included"] is True
+    assert report["counts"]["raw_by_modality"] == {"rna": 3, "atac": 2}
+
+    export_report(report, tmp_path)
+    document = (tmp_path / "index.html").read_text(encoding="utf-8")
+    assert "strata_labels_included=true" in document
+    assert "Raw rows" in document
+    # Per-modality raw counts: rna 3 raw / 3 valid, atac 2 raw / 2 valid.
+    assert "<td>rna</td><td>3</td><td>3</td>" in document
+    assert "<td>atac</td><td>2</td><td>2</td>" in document
+    # Hostile strata label is escaped, never raw markup.
+    assert hostile not in document
+    assert "&lt;script&gt;" in document
+
+
+@pytest.mark.parametrize(
+    "cell",
+    [" =1+1", "\n=1+1", "\r\n+1", "\t@SUM(A1)", "  -2", "\n\n=cmd"],
+)
+def test_csv_neutralizes_whitespace_prefixed_formula_cells(cell: str) -> None:
+    # R1 P3-04: leading whitespace must not smuggle a formula past.
+    payload = _csv_bytes(["h"], [[cell]])
+    rows = list(csv.reader(io.StringIO(payload.decode("utf-8"))))
+    assert rows[1] == ["'" + cell]
+
+
+@pytest.mark.parametrize("cell", [" plain", "\nhello", "a=b", "", "   "])
+def test_csv_leaves_benign_whitespace_cells_alone(cell: str) -> None:
+    payload = _csv_bytes(["h"], [[cell]])
+    rows = list(csv.reader(io.StringIO(payload.decode("utf-8"))))
+    assert rows[1] == [cell]
+
+
+def test_export_refuses_index_with_mismatched_row_counts(
+    tmp_path: Path,
+) -> None:
+    # R1 P3-04: same modalities but a different run's index (extra
+    # row) must be refused before anything is written.
+    report, _ = build(preset_mm_b(), include_row_ids=True)
+    other_report, other_index = build(preset_mm_b(), include_row_ids=True)
+    assert other_report["counts"] == report["counts"]
+    shrunk = dataclasses.replace(
+        other_index,
+        raw_counts={
+            name: count - 1 for name, count in other_index.raw_counts.items()
+        },
+        row_records=other_index.row_records[:-1],
+    )
+    out = tmp_path / "out"
+    with pytest.raises(ModalityMapError) as excinfo:
+        export_report(report, out, include_row_ids=True, identity_index=shrunk)
+    assert excinfo.value.code == "MM_EXPORT_INDEX_ROW_COUNT_MISMATCH"
+    assert not out.exists()
