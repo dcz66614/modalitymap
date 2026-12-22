@@ -303,3 +303,101 @@ def test_ui_sources_are_offline() -> None:
         assert "https://" not in source, path
         imported = _imported_modules(path)
         assert not imported & {"requests", "urllib", "socket", "httpx"}, path
+
+
+# ---------------------------------------------------------------------------
+# FIX-P060-05: Plotly label escaping for untrusted names
+# ---------------------------------------------------------------------------
+
+_EVIL_MODALITY = '<a href="https://tracker.example">x</a>'
+
+
+def _evil_report() -> dict[str, Any]:
+    evil = _EVIL_MODALITY
+    return {
+        "modalities": [evil, "atac"],
+        "pairwise_overlap": {f"{evil}|atac": 1},
+        "pairwise_coverage": {f"{evil}->atac": 0.5, f"atac->{evil}": 0.5},
+        "membership_patterns": [
+            {
+                "modalities": [evil, "atac"],
+                "count": 1,
+                "classification": "complete",
+                "orphan_expected": False,
+            },
+            {
+                "modalities": [evil],
+                "count": 1,
+                "classification": "modality_only",
+                "orphan_expected": True,
+            },
+        ],
+        "batch_coverage": [
+            {
+                "modality": evil,
+                "strata_field": "<b>batch</b>",
+                "strata_value": "str:<i>v1</i>",
+                "complete_coverage": 0.5,
+                "paired_coverage": 0.5,
+            }
+        ],
+        "retention_preview": {
+            "intersection_retained": 1,
+            "union_retained": 2,
+            "intersection_retention": 0.5,
+        },
+    }
+
+
+def _all_strings(value: Any) -> list[str]:
+    if isinstance(value, str):
+        return [value]
+    if isinstance(value, dict):
+        return [s for item in value.values() for s in _all_strings(item)]
+    if isinstance(value, (list, tuple)):
+        return [s for item in value for s in _all_strings(item)]
+    return []
+
+
+def test_chart_labels_escape_html_in_modality_names() -> None:
+    report = _evil_report()
+    figures = [
+        pairwise_matrix_figure(report, mode="counts"),
+        pairwise_matrix_figure(report, mode="coverage"),
+        membership_patterns_figure(report),
+        batch_coverage_figure(report),
+        retention_figure(report),
+    ]
+    for fig in figures:
+        strings = _all_strings(fig.to_dict())
+        # No raw link markup anywhere in figure text fields.
+        assert not any("<a " in text for text in strings)
+        assert not any(_EVIL_MODALITY in text for text in strings)
+    # The escaped form is what the labels carry.
+    pairwise = figures[0]
+    (trace,) = pairwise.data
+    assert list(trace.x)[0] == '&lt;a href="https://tracker.example"&gt;x&lt;/a&gt;'
+    assert list(trace.y)[0] == list(trace.x)[0]
+    patterns = figures[2]
+    assert any(
+        "&lt;a href=" in str(label)
+        for label in patterns.layout.yaxis.categoryarray
+    )
+    batch = figures[3]
+    (complete, _paired) = batch.data
+    assert list(complete.x) == [
+        '&lt;a href="https://tracker.example"&gt;x&lt;/a&gt; / '
+        "&lt;b&gt;batch&lt;/b&gt;=str:&lt;i&gt;v1&lt;/i&gt;"
+    ]
+
+
+def test_chart_labels_leave_normal_names_unchanged(
+    mm_b_report: dict[str, Any],
+) -> None:
+    fig = pairwise_matrix_figure(mm_b_report)
+    (trace,) = fig.data
+    assert list(trace.x) == ["rna", "atac", "protein"]
+    patterns = membership_patterns_figure(mm_b_report)
+    assert list(patterns.layout.yaxis.categoryarray)[0] == "rna+atac+protein"
+    batch = batch_coverage_figure(mm_b_report)
+    assert list(batch.data[0].x)[0] == "rna / batch_id=str:b1"

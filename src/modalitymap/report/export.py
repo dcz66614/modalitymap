@@ -15,6 +15,36 @@ All bytes are deterministic: JSON is sorted-key, 2-space indented,
 UTF-8 with a trailing newline; CSVs use stable headers, report row
 order, ``\\n`` line endings and empty cells for null coverages. The
 report is schema-validated before anything is written (fail closed).
+
+Safety properties (FIX-P060-05):
+
+- CSV formula neutralization: any string cell (header or data) whose
+  first character is one of ``= + - @ \\t \\r`` is prefixed with a
+  single quote ``'`` so a spreadsheet cannot evaluate an
+  attacker-controlled modality/field name as a formula. Numeric
+  cells are unaffected (counts/coverages never carry those leading
+  characters). ``report.json`` and ``index.html`` keep values
+  verbatim (HTML-escaped where interpolated); only CSVs neutralize.
+- Privacy-flag consistency: ``include_row_ids`` must agree with both
+  ``report["privacy"]`` flags, otherwise the export is refused with
+  ``MM_EXPORT_PRIVACY_FLAG_MISMATCH`` -- a bundle must never claim
+  raw IDs are absent while shipping ``observations.csv``, nor claim
+  they are present in a default bundle.
+- Symlink refusal: if any bundle member path (the six fixed names
+  plus ``observations.csv``) already exists as a symlink, or as a
+  non-file, the export is refused and nothing is written, so an
+  export can never overwrite a file outside the output directory
+  through a pre-planted link.
+- Atomic bundle swap: payloads are fully written to a staging
+  directory inside the output directory, existing bundle files are
+  copied aside as backups, and only then are the new files renamed
+  into place (same-filesystem renames). A failure while staging or
+  swapping rolls back: a pre-existing bundle stays byte-for-byte
+  intact and no partial new bundle remains. Stale
+  ``observations.csv`` removal on a default re-export happens inside
+  the same swap, so it is rolled back too if the swap fails. (A hard
+  process/machine crash mid-swap can still leave the staging
+  directory behind; it is named ``.modalitymap-export-*``.)
 """
 
 from __future__ import annotations
@@ -24,6 +54,9 @@ import hashlib
 import html
 import io
 import json
+import os
+import shutil
+import tempfile
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -53,11 +86,25 @@ class ExportManifest:
     sha256: dict[str, str]
 
 
+#: Leading characters that make a spreadsheet evaluate a cell as a
+#: formula (CSV/DDE injection). Cells starting with one of these are
+#: neutralized with a leading single quote in every exported CSV.
+_FORMULA_LEADING: frozenset[str] = frozenset("=+-@\t\r")
+
+
+def _neutralize_csv_cell(cell: str) -> str:
+    if cell and cell[0] in _FORMULA_LEADING:
+        return "'" + cell
+    return cell
+
+
 def _csv_bytes(header: list[str], rows: list[list[str]]) -> bytes:
     buffer = io.StringIO(newline="")
     writer = csv.writer(buffer, lineterminator="\n")
-    writer.writerow(header)
-    writer.writerows(rows)
+    writer.writerow([_neutralize_csv_cell(cell) for cell in header])
+    writer.writerows(
+        [[_neutralize_csv_cell(cell) for cell in row] for row in rows]
+    )
     return buffer.getvalue().encode("utf-8")
 
 
@@ -433,6 +480,77 @@ it does not subset, pad or otherwise modify the data.</p>
     return document.encode("utf-8")
 
 
+def _check_bundle_member(destination: Path, name: str) -> None:
+    """Refuse symlinked or non-file bundle members (write nothing)."""
+    target = destination / name
+    if target.is_symlink():
+        raise ModalityMapError(
+            f"refusing to export through symlinked bundle member "
+            f"{name} in {destination}",
+            code="MM_EXPORT_SYMLINK_REFUSED",
+        )
+    if target.exists() and not target.is_file():
+        raise ModalityMapError(
+            f"bundle member {name} in {destination} exists and is "
+            f"not a regular file",
+            code="MM_EXPORT_TARGET_NOT_FILE",
+        )
+
+
+def _write_bundle_atomically(
+    destination: Path, names: list[str], payloads: dict[str, bytes]
+) -> None:
+    """Stage, back up, then rename the bundle into place.
+
+    On any failure the destination keeps its previous bundle
+    byte-for-byte (including a stale ``observations.csv`` that a
+    default export would have removed) and no partial new bundle or
+    staging directory remains.
+    """
+    staging_root = Path(
+        tempfile.mkdtemp(prefix=".modalitymap-export-", dir=destination)
+    )
+    try:
+        staging = staging_root / "new"
+        backup = staging_root / "backup"
+        staging.mkdir()
+        backup.mkdir()
+        for name in names:
+            (staging / name).write_bytes(payloads[name])
+
+        backed_up: list[str] = []
+        for name in (*DEFAULT_FILES, OBSERVATIONS_FILE):
+            _check_bundle_member(destination, name)
+            existing = destination / name
+            if existing.is_file():
+                shutil.copyfile(existing, backup / name)
+                backed_up.append(name)
+
+        placed: list[str] = []
+        try:
+            for name in names:
+                os.replace(staging / name, destination / name)
+                placed.append(name)
+            if OBSERVATIONS_FILE not in names:
+                stale = destination / OBSERVATIONS_FILE
+                if stale.is_symlink():
+                    raise ModalityMapError(
+                        f"refusing to remove symlinked bundle member "
+                        f"{OBSERVATIONS_FILE} in {destination}",
+                        code="MM_EXPORT_SYMLINK_REFUSED",
+                    )
+                if stale.exists():
+                    stale.unlink()
+        except BaseException:
+            for name in placed:
+                (destination / name).unlink(missing_ok=True)
+            for name in backed_up:
+                os.replace(backup / name, destination / name)
+            raise
+    finally:
+        shutil.rmtree(staging_root, ignore_errors=True)
+
+
 def export_report(
     report: dict[str, Any],
     output_dir: str | Path,
@@ -443,11 +561,34 @@ def export_report(
 
     Raises ``SchemaError`` for an invalid report and
     ``ModalityMapError`` with stable ``MM_EXPORT_*`` codes when the
-    output path is an existing file or row-level export was requested
-    without an identity index (or with a mismatched one).
+    output path is an existing file (or a symlink to one),
+    ``include_row_ids`` contradicts the report's privacy flags,
+    row-level export was requested without an identity index (or
+    with a mismatched one), or a bundle member path is a symlink or
+    non-file. All refusals happen before anything is written; the
+    bundle itself is swapped in atomically (see module docstring).
     """
     validate_report(report)
+    privacy = report["privacy"]
+    if (
+        bool(privacy["raw_ids_included"]) != include_row_ids
+        or bool(privacy["raw_metadata_values_included"]) != include_row_ids
+    ):
+        raise ModalityMapError(
+            f"include_row_ids={include_row_ids} contradicts report "
+            f"privacy flags raw_ids_included="
+            f"{privacy['raw_ids_included']}, "
+            f"raw_metadata_values_included="
+            f"{privacy['raw_metadata_values_included']}; rebuild the "
+            f"report with the matching include_row_ids setting",
+            code="MM_EXPORT_PRIVACY_FLAG_MISMATCH",
+        )
     destination = Path(output_dir)
+    if destination.is_symlink() and not destination.is_dir():
+        raise ModalityMapError(
+            f"output path {destination} is a symlink to a non-directory",
+            code="MM_EXPORT_OUTPUT_NOT_DIRECTORY",
+        )
     if destination.exists() and not destination.is_dir():
         raise ModalityMapError(
             f"output path {destination} exists and is not a directory",
@@ -466,7 +607,9 @@ def export_report(
                 f"not match report modalities {report['modalities']}",
                 code="MM_EXPORT_INDEX_MODALITY_MISMATCH",
             )
-    destination.mkdir(parents=True, exist_ok=True)
+    if destination.is_dir():
+        for name in (*DEFAULT_FILES, OBSERVATIONS_FILE):
+            _check_bundle_member(destination, name)
 
     payloads: dict[str, bytes] = {
         "report.json": (
@@ -482,19 +625,18 @@ def export_report(
     if include_row_ids:
         assert identity_index is not None  # checked above
         payloads[OBSERVATIONS_FILE] = _observations_csv(identity_index)
-    else:
-        stale = destination / OBSERVATIONS_FILE
-        if stale.is_file():
-            stale.unlink()
 
-    files: list[Path] = []
-    digests: dict[str, str] = {}
-    for name in [*DEFAULT_FILES, *([OBSERVATIONS_FILE] if include_row_ids else [])]:
-        data = payloads[name]
-        path = destination / name
-        path.write_bytes(data)
-        files.append(path)
-        digests[name] = hashlib.sha256(data).hexdigest()
+    names = [
+        *DEFAULT_FILES,
+        *([OBSERVATIONS_FILE] if include_row_ids else []),
+    ]
+    destination.mkdir(parents=True, exist_ok=True)
+    _write_bundle_atomically(destination, names, payloads)
+
+    files = [destination / name for name in names]
+    digests = {
+        name: hashlib.sha256(payloads[name]).hexdigest() for name in names
+    }
     return ExportManifest(
         output_dir=destination, files=tuple(files), sha256=digests
     )

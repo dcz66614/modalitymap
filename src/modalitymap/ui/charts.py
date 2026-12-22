@@ -12,10 +12,18 @@ Ordering is deterministic and matches the report: modalities in
 entries in report order. Null coverages (zero denominator) are gaps
 annotated ``n/a`` -- never plotted as 0, which would falsely claim
 "no overlap" for a modality with no valid identities at all.
+
+Modality/strata/field names come from the input file and are
+untrusted: Plotly renders figure text (tick labels, hover text,
+annotations) as a small HTML subset, so every interpolated name is
+HTML-escaped (``&``/``<``/``>``) before it reaches a label. A crafted
+name such as ``<a href=...>x</a>`` therefore displays literally and
+cannot form a link or other markup in the figure.
 """
 
 from __future__ import annotations
 
+import html
 from typing import Any, Literal
 
 import plotly.graph_objects as go  # type: ignore[import-untyped]
@@ -49,6 +57,11 @@ _MISSING_STRATA_VALUE = "<missing>"
 
 def _modalities(report: Report) -> list[str]:
     return [str(modality) for modality in report["modalities"]]
+
+
+def _esc_label(value: str) -> str:
+    """Escape HTML metacharacters in an untrusted name for Plotly text."""
+    return html.escape(value, quote=False)
 
 
 def _valid_counts(report: Report) -> dict[str, int]:
@@ -126,10 +139,12 @@ def pairwise_matrix_figure(
         colorbar_title = "Coverage of row modality"
         zmax = 1.0
 
+    # Display labels are escaped; raw names stay in the lookups above.
+    labels = [_esc_label(modality) for modality in modalities]
     fig = go.Figure(
         go.Heatmap(
-            x=modalities,
-            y=modalities,
+            x=labels,
+            y=labels,
             z=z,
             text=text,
             colorscale="Blues",
@@ -143,8 +158,8 @@ def pairwise_matrix_figure(
     )
     # Explicit annotations (rather than texttemplate alone) so the
     # "n/a" labels render even where z is null and the cell is a gap.
-    for row_index, row in enumerate(modalities):
-        for column_index, column in enumerate(modalities):
+    for row_index, row in enumerate(labels):
+        for column_index, column in enumerate(labels):
             fig.add_annotation(
                 x=column,
                 y=row,
@@ -170,7 +185,7 @@ def membership_patterns_figure(report: Report) -> go.Figure:
     """
     patterns: list[dict[str, Any]] = list(report["membership_patterns"])
     labels = [
-        "+".join(str(modality) for modality in pattern["modalities"])
+        "+".join(_esc_label(str(modality)) for modality in pattern["modalities"])
         + (" (orphan-expected)" if pattern["orphan_expected"] else "")
         for pattern in patterns
     ]
@@ -240,11 +255,12 @@ def batch_coverage_figure(report: Report) -> go.Figure:
     """
     entries: list[dict[str, Any]] = list(report["batch_coverage"])
     labels = [
-        f"{entry['modality']} / {entry['strata_field']}="
+        f"{_esc_label(str(entry['modality']))} / "
+        f"{_esc_label(str(entry['strata_field']))}="
         + (
             "(missing stratum)"
             if entry["strata_value"] == _MISSING_STRATA_VALUE
-            else str(entry["strata_value"])
+            else _esc_label(str(entry["strata_value"]))
         )
         for entry in entries
     ]
